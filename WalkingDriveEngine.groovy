@@ -33,6 +33,7 @@ Closure calcHome = { DHParameterKinematics leg ->
 		return h;
 
 }
+Closure groundHeight = { DHParameterKinematics leg -> calcHome(leg).getZ() }
 boolean usePhysicsToMove = true;
 long stepCycleTime =1000
 long walkingTimeout =stepCycleTime*2
@@ -56,7 +57,8 @@ coriolisGain,
 headStable,
 maxBodyDisplacementPerStep,
 minBodyDisplacementPerStep,
-	walkingTimeout]
+	walkingTimeout,
+	groundHeight]
 
 
 return ScriptingEngine
