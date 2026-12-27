@@ -25,12 +25,12 @@ class myCadGen implements ICadGenerator{
 	public myCadGen(eu.mihosoft.vrl.v3d.parametrics.CSGDatabaseInstance db) {
 		csgdb=db;
 	}
-	private ArrayList<CSG> placedVitamins(def vitamins, Affine manipulator, TransformNR offset = new TransformNR(), boolean wireFrame = true) {
+	private ArrayList<CSG> placedVitamins(def vitamins, Affine manipulator, TransformNR offset = new TransformNR(), boolean wireFrame = true, double servoRotation = 90) {
 		// Bake poses into geometry; CaDoodle creates fresh meshes without mesh-only offsets
 		return vitamins.collect { vitamin ->
 			CSG origin = MobileBaseCadManager.vitaminMakeCSG(csgdb, vitamin)
 			if (vitamin.getType() == "hobbyServo")
-				origin = origin.rotz(90)
+				origin = origin.rotz(servoRotation)
 			CSG placed = origin.transformed(TransformFactory.nrToCSG(vitamin.getLocation()))
 				.transformed(TransformFactory.nrToCSG(offset))
 			placed.syncProperties(csgdb, origin)
@@ -62,6 +62,7 @@ class myCadGen implements ICadGenerator{
 	@Override
 	public ArrayList<CSG> generateCad(DHParameterKinematics d, int i) {
 		def conf = d.getLinkConfiguration(i)
+		double servoRotation = i == 1 ? 180 : 90
 		def servo = Vitamins.getConfiguration(conf.getElectroMechanicalType(), conf.getElectroMechanicalSize())
 		double halfHeight = servo.servoShaftSideHeight / 2
 		conf.getElectroMechanicalVitamin().getLocation().setZ(
@@ -77,11 +78,11 @@ class myCadGen implements ICadGenerator{
 		
 		if(manager!=null) {
 			back.addAll(placedVitamins(d.getAbstractLink(i).getOriginVitamins(),
-				manipulator,offset,false));
+				manipulator,offset,false,servoRotation));
 			back.addAll(placedVitamins(d.getAbstractLink(i).getDefaultVitamins(),
-				manipulator,new TransformNR(),false));
+				manipulator,new TransformNR(),false,servoRotation));
 			back.addAll(placedVitamins(d.getAbstractLink(i).getPreviousLinkVitamins(),
-				lastLinkAffine,new TransformNR(),false));
+				lastLinkAffine,new TransformNR(),false,servoRotation));
 		}else{
 			println "No manager found for "+d.getScriptingName()+" "+i
 		}
@@ -90,11 +91,11 @@ class myCadGen implements ICadGenerator{
 		}
 		if(manager!=null) {
 			back.addAll(placedVitamins(d.getAbstractLink(i).getOriginVitamins(),
-				manipulator,offset));
+				manipulator,offset,true,servoRotation));
 			back.addAll(placedVitamins(d.getAbstractLink(i).getDefaultVitamins(),
-				manipulator));
+				manipulator,new TransformNR(),true,servoRotation));
 			back.addAll(placedVitamins(d.getAbstractLink(i).getPreviousLinkVitamins(),
-				lastLinkAffine));
+				lastLinkAffine,new TransformNR(),true,servoRotation));
 		}
 		for(CSG c:back) {
 			if( c!=null) {
