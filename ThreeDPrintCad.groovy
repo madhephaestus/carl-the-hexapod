@@ -2,31 +2,57 @@ import com.neuronrobotics.bowlerstudio.creature.ICadGenerator
 import com.neuronrobotics.bowlerstudio.creature.MobileBaseCadManager
 import com.neuronrobotics.bowlerstudio.physics.TransformFactory
 import com.neuronrobotics.bowlerstudio.vitamins.Vitamins
+import com.neuronrobotics.sdk.addons.kinematics.DHLink
 import com.neuronrobotics.sdk.addons.kinematics.DHParameterKinematics
 import com.neuronrobotics.sdk.addons.kinematics.MobileBase
 import com.neuronrobotics.sdk.addons.kinematics.math.TransformNR
 
 import eu.mihosoft.vrl.v3d.CSG
 import eu.mihosoft.vrl.v3d.Cube
+import eu.mihosoft.vrl.v3d.Cylinder
+import eu.mihosoft.vrl.v3d.Sphere
 import javafx.scene.transform.Affine
 
 
 class myCadGen implements ICadGenerator{
 	eu.mihosoft.vrl.v3d.parametrics.CSGDatabaseInstance csgdb;
+	double offsetFromLinkToMounts = 30
 	public myCadGen(eu.mihosoft.vrl.v3d.parametrics.CSGDatabaseInstance db) {
 		csgdb=db;
 	}
-	private ArrayList<CSG> placedVitamins(def vitamins, Affine manipulator, TransformNR offset = new TransformNR()) {
-		// Bake current poses; the manager caches CAD with placement already applied
+	private ArrayList<CSG> placedVitamins(def vitamins, Affine manipulator, TransformNR offset = new TransformNR(), boolean wireFrame = true) {
+		// Bake poses into geometry; CaDoodle creates fresh meshes without mesh-only offsets
 		return vitamins.collect { vitamin ->
 			CSG origin = MobileBaseCadManager.vitaminMakeCSG(csgdb, vitamin)
+			if (vitamin.getType() == "hobbyServo")
+				origin = origin.rotz(90)
 			CSG placed = origin.transformed(TransformFactory.nrToCSG(vitamin.getLocation()))
 				.transformed(TransformFactory.nrToCSG(offset))
-			placed.setIsWireFrame(true)
 			placed.syncProperties(csgdb, origin)
+			placed.setIsWireFrame(wireFrame)
 			placed.setManipulator(manipulator)
 			return placed
 		}
+	}
+	private CSG hornMount(def hornVitamin, TransformNR offset, Affine manipulator) {
+		CSG horn = MobileBaseCadManager.vitaminMakeCSG(csgdb, hornVitamin)
+		CSG mount = new Cylinder(10, 8).toCSG().toZMin()
+			.difference(horn)
+			.transformed(TransformFactory.nrToCSG(hornVitamin.getLocation()))
+			.transformed(TransformFactory.nrToCSG(offset))
+		mount.setManipulator(manipulator)
+		return mount
+	}
+	private CSG footWithRod(DHLink link, Affine manipulator) {
+		double linkLength = Math.abs(link.getD())
+		if (offsetFromLinkToMounts < 0 || offsetFromLinkToMounts >= linkLength)
+			throw new IllegalArgumentException("offsetFromLinkToMounts must be nonnegative and less than the final link length")
+
+		CSG rod = new Cylinder(5, linkLength - offsetFromLinkToMounts).toCSG().toZMin()
+			.roty(90)
+		CSG foot = new Sphere(7.5).toCSG().union(rod)
+		foot.setManipulator(manipulator)
+		return foot
 	}
 	@Override
 	public ArrayList<CSG> generateCad(DHParameterKinematics d, int i) {
@@ -47,15 +73,12 @@ class myCadGen implements ICadGenerator{
 		Affine manipulator = d.getListener(i);
 		
 		if(manager!=null) {
-			back.addAll(manager.getOriginVitaminsDisplay(csgdb,
-				d.getAbstractLink(i),
-				manipulator,offset));
-			back.addAll(manager.getDefaultVitaminsDisplay(csgdb,
-				d.getAbstractLink(i),
-				manipulator));
-			back.addAll(manager.getPreviousLinkVitaminsDisplay(csgdb,
-				d.getAbstractLink(i),
-				lastLinkAffine));
+			back.addAll(placedVitamins(d.getAbstractLink(i).getOriginVitamins(),
+				manipulator,offset,false));
+			back.addAll(placedVitamins(d.getAbstractLink(i).getDefaultVitamins(),
+				manipulator,new TransformNR(),false));
+			back.addAll(placedVitamins(d.getAbstractLink(i).getPreviousLinkVitamins(),
+				lastLinkAffine,new TransformNR(),false));
 		}else{
 			println "No manager found for "+d.getScriptingName()+" "+i
 		}
@@ -76,14 +99,17 @@ class myCadGen implements ICadGenerator{
 				c.setIsHole(true);
 			}
 		}
+		back.add(hornMount(conf.getShaftVitamin(), offset, manipulator))
+		if (i == d.getNumberOfLinks() - 1) {
+			back.add(footWithRod(d.getChain().getLinks().get(i), manipulator))
+		}
 		return back;
 	}
 
 	@Override
 	public ArrayList<CSG> generateBody(MobileBase b) {
-		MobileBaseCadManager manager  = MobileBaseCadManager.get(csgdb,b);
 		ArrayList<CSG> back =[]
-		back.addAll(manager.getVitaminsDisplay(csgdb,b,b.getRootListener()));
+		back.addAll(placedVitamins(b.getVitamins(),b.getRootListener(),new TransformNR(),false));
 		for(CSG c:back) {
 			c.getStorage().set("no-physics",true)
 		}
