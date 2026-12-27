@@ -15,6 +15,11 @@ import javafx.scene.transform.Affine
 
 
 class myCadGen implements ICadGenerator{
+
+	final double SERVOhORNCIRCLERad = 12
+	final double SERVOhORNCIRCLERHeight = 9
+	CSG mountKeepaway = new Cylinder(SERVOhORNCIRCLERad-2,SERVOhORNCIRCLERad-2, SERVOhORNCIRCLERHeight,64).toCSG().toZMin()
+	
 	eu.mihosoft.vrl.v3d.parametrics.CSGDatabaseInstance csgdb;
 	double offsetFromLinkToMounts = 30
 	public myCadGen(eu.mihosoft.vrl.v3d.parametrics.CSGDatabaseInstance db) {
@@ -36,15 +41,15 @@ class myCadGen implements ICadGenerator{
 	}
 	private CSG hornMount(def hornVitamin, TransformNR offset, Affine manipulator) {
 		CSG horn = MobileBaseCadManager.vitaminMakeCSG(csgdb, hornVitamin)
-		CSG mount = new Cylinder(10, 8).toCSG().toZMin()
-			.difference(horn)
+		CSG mount = new Cylinder(SERVOhORNCIRCLERad,SERVOhORNCIRCLERad, SERVOhORNCIRCLERHeight,64).toCSG().toZMin()
+			.difference(horn.intersect(mountKeepaway))
 			.transformed(TransformFactory.nrToCSG(hornVitamin.getLocation()))
 			.transformed(TransformFactory.nrToCSG(offset))
 		mount.setManipulator(manipulator)
 		return mount
 	}
 	private CSG footWithRod(DHLink link, Affine manipulator) {
-		double linkLength = Math.abs(link.getD())
+		double linkLength = Math.abs(link.getR())
 		if (offsetFromLinkToMounts < 0 || offsetFromLinkToMounts >= linkLength)
 			throw new IllegalArgumentException("offsetFromLinkToMounts must be nonnegative and less than the final link length")
 
@@ -66,9 +71,7 @@ class myCadGen implements ICadGenerator{
 		TransformNR offset = d.getDHStep(i).inverse();
 		
 		ArrayList<CSG> back =[]
-		back.add(new Cube(1).toCSG())
-		for(CSG c:back)
-			c.setManipulator(d.getLinkObjectManipulator(i))
+
 		Affine lastLinkAffine = i==0? d.getRootListener() :d.getListener(i-1);
 		Affine manipulator = d.getListener(i);
 		
