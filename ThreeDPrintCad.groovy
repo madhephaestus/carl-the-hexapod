@@ -24,7 +24,7 @@ class myCadGen implements ICadGenerator{
 	final double SERVOhORNCIRCLERHeight = 9
 	final double SupportPinDistanceFromBottom = 2
 	final double SupportPinDiameter = 10
-	final double SupportPinHeight = 3
+	final double SupportPinHeight = 5
 	final int NumberOfFaces = 64
 	CSG mountKeepaway = new Cylinder(SERVOhORNCIRCLERad-2,SERVOhORNCIRCLERad-2, SERVOhORNCIRCLERHeight,NumberOfFaces).toCSG().toZMin()
 	
