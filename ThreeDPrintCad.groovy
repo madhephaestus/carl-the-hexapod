@@ -12,7 +12,9 @@ import eu.mihosoft.vrl.v3d.CSG
 import eu.mihosoft.vrl.v3d.Cube
 import eu.mihosoft.vrl.v3d.Cylinder
 import eu.mihosoft.vrl.v3d.Sphere
+import eu.mihosoft.vrl.v3d.Vector3d
 import eu.mihosoft.vrl.v3d.Transform
+import eu.mihosoft.vrl.v3d.Plane
 import eu.mihosoft.vrl.v3d.Polygon
 import eu.mihosoft.vrl.v3d.ext.org.poly2tri.PolygonUtil
 import com.neuronrobotics.manifold3d.CSGManifold3d
@@ -21,9 +23,66 @@ import javafx.scene.transform.Affine
 import javafx.scene.paint.Color
 
 
+class SliceProfileExtrusion {
+	CSG requireGeometry(CSG shape) {
+		if (shape == null || shape.getTriCount() == 0)
+			throw new IllegalStateException("Slice extrusion returned no geometry")
+		return shape
+	}
+
+	CSG build(List profiles, double length, CSGManifold3d backend,
+			Closure extrude = { profile, depth -> extrudeProfile(profile, depth) },
+			Closure combine = { a, b, subtract, engine -> subtract ? engine.difference(a, b) : engine.union(a, b) }) {
+		if (profiles == null || profiles.isEmpty())
+			throw new IllegalArgumentException("Cannot extrude an empty slice")
+		if (!Double.isFinite(length) || length <= 0)
+			throw new IllegalArgumentException("Slice extrusion depth must be finite and positive")
+		def rings = profiles.collect { profile ->
+			def points = profile.getPoints()
+			double area = 0
+			for (int j = 0; j < points.size(); j++) {
+				def a = points[j]
+				def b = points[(j + 1) % points.size()]
+				area += a.x * b.y - b.x * a.y
+			}
+			if (points.size() < 3 || !Double.isFinite(area) || area == 0)
+				throw new IllegalArgumentException("Invalid slice contour")
+			[area: area, profile: area > 0 ? profile : profile.flipped()]
+		}.sort { a, b -> Math.abs(b.area) <=> Math.abs(a.area) }
+		if (rings[0].area < 0)
+			throw new IllegalArgumentException("Slice has no enclosing exterior contour")
+		CSG channel = requireGeometry(extrude(rings[0].profile, length))
+		// Enclosing contours precede holes and nested islands;
+		for (int i = 1; i < rings.size(); i++) {
+			CSG solid = requireGeometry(extrude(rings[i].profile, length))
+			channel = requireGeometry(combine(channel, solid, rings[i].area < 0, backend))
+		}
+		return channel
+	}
+
+	CSG extrudeProfile(Polygon profile, double length) {
+		// Build caps and sides explicitly; propagate triangulation errors instead of returning a placeholder cube;
+		Transform rise = new Transform().movez(length)
+		def faces = []
+		for (Polygon triangle : PolygonUtil.triangulatePolygon(profile)) {
+			faces.add(triangle.flipped())
+			faces.add(triangle.transformed(rise))
+		}
+		def bottom = profile.getPoints()
+		def top = profile.transformed(rise).getPoints()
+		for (int i = 0; i < bottom.size(); i++) {
+			int next = (i + 1) % bottom.size()
+			faces.add(Polygon.fromPoints([bottom[next], top[i], bottom[i]]))
+			faces.add(Polygon.fromPoints([bottom[next], top[next], top[i]]))
+		}
+		return requireGeometry(new CSG(faces))
+	}
+}
+
 class ServoInsertionCutter {
+	final SliceProfileExtrusion profileExtrusion = new SliceProfileExtrusion()
 	ArrayList<CSG> build(CSG servo, Closure flangeEdge, Closure slice = { solid, plane, backend -> backend.sliceAtZero(solid, plane, 0d) },
-			Closure extrude = { profile, length -> extrudeProfile(profile, length) },
+			Closure extrude = { profile, length -> profileExtrusion.extrudeProfile(profile, length) },
 			Closure combine = { a, b, subtract, backend -> subtract ? backend.difference(a, b) : backend.union(a, b) }) {
 		String stage = "mounting flange endpoint"
 		try {
@@ -37,29 +96,8 @@ class ServoInsertionCutter {
 			def profiles = slice(servo, plane, backend)
 			if (profiles == null || profiles.isEmpty())
 				throw new IllegalArgumentException("Empty servo slice: YZ plane at X=0 produced no contours")
-			def rings = profiles.collect { profile ->
-				def points = profile.getPoints()
-				double area = 0
-				for (int j = 0; j < points.size(); j++) {
-					def a = points[j]
-					def b = points[(j + 1) % points.size()]
-					area += a.x * b.y - b.x * a.y
-				}
-				if (points.size() < 3 || !Double.isFinite(area) || area == 0)
-					throw new IllegalArgumentException("Invalid slice contour")
-				[area: area, profile: area > 0 ? profile : profile.flipped()]
-			}.sort { a, b -> Math.abs(b.area) <=> Math.abs(a.area) }
-			if (rings[0].area < 0)
-				throw new IllegalArgumentException("Slice has no enclosing exterior contour")
-			stage = "extrusion of exterior contour"
-			CSG channel = requireGeometry(extrude(rings[0].profile, length))
-			// Enclosing contours precede holes and nested islands;
-			for (int i = 1; i < rings.size(); i++) {
-				stage = "extrusion of contour " + i
-				CSG solid = requireGeometry(extrude(rings[i].profile, length))
-				stage = "combination of contour " + i
-				channel = requireGeometry(combine(channel, solid, rings[i].area < 0, backend))
-			}
+			stage = "slice contour extrusion"
+			CSG channel = profileExtrusion.build(profiles, length, backend, extrude, combine)
 			stage = "channel placement"
 			channel = requireGeometry(channel.transformed(plane))
 			stage = "subtract servo from extrusion"
@@ -100,23 +138,7 @@ class ServoInsertionCutter {
 		return solid
 	}
 
-	private CSG extrudeProfile(Polygon profile, double length) {
-		// Build caps and sides explicitly; propagate triangulation errors instead of returning a placeholder cube;
-		Transform rise = new Transform().movez(length)
-		def faces = []
-		for (Polygon triangle : PolygonUtil.triangulatePolygon(profile)) {
-			faces.add(triangle.flipped())
-			faces.add(triangle.transformed(rise))
-		}
-		def bottom = profile.getPoints()
-		def top = profile.transformed(rise).getPoints()
-		for (int i = 0; i < bottom.size(); i++) {
-			int next = (i + 1) % bottom.size()
-			faces.add(Polygon.fromPoints([bottom[next], top[i], bottom[i]]))
-			faces.add(Polygon.fromPoints([bottom[next], top[next], top[i]]))
-		}
-		return requireGeometry(new CSG(faces))
-	}
+
 }
 
 class ServoMountingScrews {
@@ -181,14 +203,114 @@ class ServoMountingScrews {
 	}
 }
 
+class ServoLidFit {
+	final SliceProfileExtrusion profileExtrusion = new SliceProfileExtrusion()
+
+	CSG build(CSG uncutLid, double outset,
+			Closure slice = { solid, plane, offset, backend -> backend.sliceAtZero(solid, plane, offset) }) {
+		if (!Double.isFinite(outset) || outset < 0)
+			throw new IllegalArgumentException("Lid fit outset must be finite and nonnegative")
+		double bottom = uncutLid.getMinX()
+		double top = uncutLid.getMaxX()
+		double depth = top - bottom
+		if (!Double.isFinite(depth) || depth <= 0)
+			throw new IllegalArgumentException("Lid fit requires a finite positive depth")
+		// Sample inside the cap by the kernel's plane tolerance; re-anchor the profile at the exact bottom;
+		double sampleX = bottom + Math.min(Plane.getEPSILON(), depth / 2)
+		if (!(sampleX > bottom && sampleX < top))
+			throw new IllegalArgumentException("No representable interior plane for lid fit slice")
+		Transform plane = new Transform().rotY(-90).movex(bottom)
+		Transform samplePlane = new Transform().rotY(-90).movex(sampleX)
+		def backend = new CSGManifold3d()
+		def profiles = slice(uncutLid, samplePlane, outset, backend)
+		if (profiles == null || profiles.isEmpty())
+			throw new IllegalArgumentException("Empty lid fit slice: YZ plane at bottom X=" + bottom)
+		CSG fit = profileExtrusion.requireGeometry(profileExtrusion.build(profiles, depth, backend).transformed(plane))
+		fit.setIsHole(true)
+		fit.getStorage().set("servo-lid-fit", true)
+		Log.debug("Servo lid fit: bottom X=" + bottom + "; +X depth=" + depth + "; outset=" + outset
+			+ "; contours=" + profiles.size() + "; triangles=" + fit.getTriCount() + "; exportable hole")
+		return fit
+	}
+}
+
+class ServoScrewSupport {
+	CSG requireGeometry(CSG shape, String stage) {
+		if (shape == null || shape.getTriCount() == 0)
+			throw new IllegalStateException("Servo screw support " + stage + " returned no geometry")
+		return shape
+	}
+
+	CSG parabolicCap(double radius, double height, int faces, int profileSteps) {
+		if (!Double.isFinite(radius) || radius <= 0 || !Double.isFinite(height) || height <= 0 || faces < 3 || profileSteps < 2)
+			throw new IllegalArgumentException("Invalid parabolic cap dimensions or resolution")
+		List<Vector3d> points = [new Vector3d(0, 0, -height)]
+		for (int step = 1; step <= profileSteps; step++) {
+			double fraction = step / (double) profileSteps
+			double r = radius * fraction
+			// Revolve z = height * ((r/radius)^2 - 1); base at Z=0 and tip toward -Z;
+			double z = height * (fraction * fraction - 1)
+			for (int side = 0; side < faces; side++) {
+				double angle = 2 * Math.PI * side / faces
+				points.add(new Vector3d(r * Math.cos(angle), r * Math.sin(angle), z))
+			}
+		}
+		return requireGeometry(new CSGManifold3d().hull(points), "parabolic cap")
+	}
+
+	CSG build(CSG servo, List screws, double lidThickness, double diameterAllowance, int faces,
+			double coneHeightRadiusRatio, int profileSteps) {
+		if (screws.size() != 2 || !Double.isFinite(lidThickness) || lidThickness <= 0
+				|| !Double.isFinite(diameterAllowance) || diameterAllowance <= 0
+				|| !Double.isFinite(coneHeightRadiusRatio) || coneHeightRadiusRatio <= 0 || faces < 3 || profileSteps < 2)
+			throw new IllegalArgumentException("Invalid servo screw support dimensions")
+		List<CSG> pieces = []
+		def cylinderLengths = []
+		def coneHeights = []
+		for (def screw : screws) {
+			double radius = (screw.headDiameter + diameterAllowance) / 2
+			double cylinderLength = screw.boltLength - lidThickness
+			if (!Double.isFinite(cylinderLength) || cylinderLength <= 0)
+				throw new IllegalArgumentException("Screw boltLength must exceed lid thickness: " + screw.boltLength + " <= " + lidThickness)
+			double coneHeight = radius * coneHeightRadiusRatio
+			double lidBottom = screw.headHeight - lidThickness
+			CSG cylinder = new Cylinder(radius, radius, cylinderLength, faces).toCSG().toZMax().movez(lidBottom)
+			CSG cap = parabolicCap(radius, coneHeight, faces, profileSteps).movez(lidBottom - cylinderLength)
+			pieces.add(requireGeometry(cylinder.transformed(screw.pose), "cylinder placement"))
+			pieces.add(requireGeometry(cap.transformed(screw.pose), "cap placement"))
+			cylinderLengths.add(cylinderLength)
+			coneHeights.add(coneHeight)
+		}
+		def backend = new CSGManifold3d()
+		CSG support = requireGeometry(backend.hull(pieces as CSG[]), "combined hull")
+		support = requireGeometry(backend.difference(support, servo), "servo subtraction")
+		for (def screw : screws)
+			support = requireGeometry(backend.difference(support, screw.solid), "screw subtraction")
+		support.setColor(Color.PURPLE)
+		support.setIsHole(false)
+		support.getStorage().set("servo-screw-support", true)
+		Log.debug("Servo screw support: cylinder lengths=" + cylinderLengths + "; cone heights=" + coneHeights
+			+ "; triangles=" + support.getTriCount() + "; purple solid; servo and two screws subtracted")
+		return support
+	}
+}
+
 class ServoLid {
+	final ServoScrewSupport supportBuilder = new ServoScrewSupport()
+	final ServoLidFit fitBuilder = new ServoLidFit()
+	final ServoInsertionCutter diagnostics
+
+	ServoLid(ServoInsertionCutter diagnostics) {
+		this.diagnostics = diagnostics
+	}
+
 	CSG requireGeometry(CSG shape, String stage) {
 		if (shape == null || shape.getTriCount() == 0)
 			throw new IllegalStateException("Servo lid " + stage + " returned no geometry")
 		return shape
 	}
 
-	CSG build(CSG servo, CSG extrusion, double length, List screws, double diameterAllowance, int faces) {
+	List<CSG> build(CSG servo, CSG extrusion, double length, List screws, double diameterAllowance, int faces, double fitOutset, double supportConeHeightRadiusRatio = 1, int supportConeProfileSteps = 16) {
 		if (screws.size() != 2)
 			throw new IllegalArgumentException("Servo lid requires exactly two registered mounting screws")
 		if (!Double.isFinite(length) || length <= 0 || !Double.isFinite(diameterAllowance) || diameterAllowance <= 0 || faces < 3)
@@ -202,14 +324,35 @@ class ServoLid {
 		def backend = new CSGManifold3d()
 		CSG bridge = requireGeometry(backend.hull(cylinders as CSG[]), "cylinder hull")
 		CSG lid = requireGeometry(backend.union(bridge, extrusion.clone()), "extrusion union")
+		List<CSG> fitParts = []
+		try {
+			CSG extrusionHull = requireGeometry(backend.hull(extrusion.clone()), "fit extrusion hull")
+			CSG fitBlank = requireGeometry(backend.union(bridge, extrusionHull), "fit blank union")
+			Log.debug("Servo lid fit blank: cylinder hull union extrusion hull; triangles=" + fitBlank.getTriCount())
+			fitParts.add(fitBuilder.build(fitBlank, fitOutset))
+		} catch (VirtualMachineError | ThreadDeath fatal) {
+			throw fatal
+		} catch (Throwable error) {
+			diagnostics.reportFailure("Failed to create lid fit hole; retaining servo and red lid", error)
+		}
 		lid = requireGeometry(backend.difference(lid, servo), "servo subtraction")
 		for (def screw : screws)
 			lid = requireGeometry(backend.difference(lid, screw.solid), "screw subtraction")
 		lid.setIsHole(false)
 		lid.setColor(Color.RED)
+		lid.getStorage().set("servo-lid", true)
 		Log.debug("Servo lid: cylinder diameter=" + (screws[0].headDiameter + diameterAllowance)
 			+ "; thickness=" + length + "; triangles=" + lid.getTriCount() + "; red solid; servo and two screws subtracted")
-		return lid
+		List<CSG> supportParts = []
+		try {
+			supportParts.add(supportBuilder.build(servo, screws, length, diameterAllowance, faces,
+				supportConeHeightRadiusRatio, supportConeProfileSteps))
+		} catch (VirtualMachineError | ThreadDeath fatal) {
+			throw fatal
+		} catch (Throwable error) {
+			diagnostics.reportFailure("Failed to create screw support; retaining servo, lid and fit hole", error)
+		}
+		return [lid] + fitParts + supportParts
 	}
 }
 
@@ -217,11 +360,15 @@ class myCadGen implements ICadGenerator{
 
 	final ServoInsertionCutter servoCutter = new ServoInsertionCutter()
 	final ServoMountingScrews servoMountingScrews = new ServoMountingScrews()
-	final ServoLid servoLid = new ServoLid()
+	final ServoLid servoLid = new ServoLid(servoCutter)
+	double lidFitOutset = 0.1
+	double supportConeHeightRadiusRatio = 1.0
+	int supportConeProfileSteps = 16
 	double lidCylinderDiameterAllowance = 0.2
 	String mountingScrewVitaminType = "chamferedScrew"
 	String mountingScrewVitaminSize = "Num4_HalfInch_12"
-	double mountingScrewSideClearance = 1.5
+	String mountingScrewDiameterOffsetParameter = "printerOffset"
+	double mountingScrewSideClearance = 1.0
 	double mountingScrewAxisZOffset = 0
 	double mountingScrewHeadFaceOffset = 0
 
@@ -248,11 +395,10 @@ class myCadGen implements ICadGenerator{
 				def parts = isServo ? servoCutter.build(origin.rotz(90), {
 					servoCutter.mountingFlangeEdge(Vitamins.getConfiguration(vitamin.getType(), vitamin.getSize()))
 				}) : [origin]
-				boolean hasLid = false
 				if (isServo && parts.size() == 2) {
 					try {
-						parts[1] = buildServoLid(vitamin, servoRotation, parts[0], parts[1], mountingScrewPairs.get(vitamin.getName(), []))
-						hasLid = true
+						def lidParts = buildServoLid(vitamin, servoRotation, parts[0], parts[1], mountingScrewPairs.get(vitamin.getName(), []))
+						parts = [parts[0]] + lidParts
 					} catch (VirtualMachineError | ThreadDeath fatal) {
 						throw fatal
 					} catch (Throwable error) {
@@ -262,17 +408,28 @@ class myCadGen implements ICadGenerator{
 				}
 				for (int partIndex = 0; partIndex < parts.size(); partIndex++) {
 					CSG part = parts[partIndex]
-					boolean isLid = hasLid && partIndex == 1
+					boolean isLid = part.getStorage().getValue("servo-lid").orElse(false)
+					boolean isFitHole = part.getStorage().getValue("servo-lid-fit").orElse(false)
+					boolean isSupport = part.getStorage().getValue("servo-screw-support").orElse(false)
 					appendGeometry(placedParts, "vitamin " + vitamin.getType()) {
 						CSG local = isServo ? part.rotz(servoRotation-90) : part
 						CSG placed = local.transformed(TransformFactory.nrToCSG(vitamin.getLocation()))
 							.transformed(TransformFactory.nrToCSG(offset))
 						placed.syncProperties(csgdb, origin)
 						if (isServo)
-							placed.setIsHole(!isLid)
+							placed.setIsHole(!(isLid || isSupport))
 						if (isLid) {
 							placed.setColor(Color.RED)
 							placed.getStorage().set("servo-lid", true)
+							placed.setManufacturing({ CSG incoming -> incoming })
+						}
+						if (isFitHole) {
+							placed.getStorage().set("servo-lid-fit", true)
+							placed.setManufacturing({ CSG incoming -> incoming })
+						}
+						if (isSupport) {
+							placed.setColor(Color.PURPLE)
+							placed.getStorage().set("servo-screw-support", true)
 							placed.setManufacturing({ CSG incoming -> incoming })
 						}
 						placed.setIsWireFrame(isServo ? false : wireFrame)
@@ -288,7 +445,23 @@ class myCadGen implements ICadGenerator{
 		}
 		return placedParts
 	}
-	private CSG buildServoLid(def vitamin, double servoRotation, CSG servo, CSG extrusion, List<VitaminLocation> screws) {
+	double screwHeadDiameter(Map dimensions, CSG screw) {
+		double nominal = servoMountingScrews.dimension(dimensions, "headDiameter")
+		double offset = 0
+		if (screw.getParameters(csgdb).contains(mountingScrewDiameterOffsetParameter)) {
+			def parameter = csgdb.get(mountingScrewDiameterOffsetParameter)
+			if (parameter == null)
+				throw new IllegalArgumentException("Missing screw vitamin parameter " + mountingScrewDiameterOffsetParameter)
+			offset = parameter.getMM()
+			if (!Double.isFinite(offset) || offset < 0)
+				throw new IllegalArgumentException("Invalid screw vitamin diameter offset: " + offset)
+		}
+		Log.debug("Servo lid screw head: configuration diameter=" + nominal + "; " + mountingScrewDiameterOffsetParameter
+			+ "=" + offset + "; effective diameter=" + (nominal + offset) + "; cylinder diameter=" + (nominal + offset + lidCylinderDiameterAllowance))
+		return nominal + offset
+	}
+
+	private List<CSG> buildServoLid(def vitamin, double servoRotation, CSG servo, CSG extrusion, List<VitaminLocation> screws) {
 		if (screws.size() != 2)
 			throw new IllegalArgumentException("No complete mounting screw pair for " + vitamin.getName())
 		Transform toSliceFrame = new Transform().rotZ(90 - servoRotation)
@@ -296,15 +469,24 @@ class myCadGen implements ICadGenerator{
 		def screwGeometry = screws.collect { screw ->
 			Map dimensions = Vitamins.getConfiguration(screw.getType(), screw.getSize())
 			Transform pose = toSliceFrame.copy().apply(TransformFactory.nrToCSG(screw.getLocation()))
-			[headDiameter: servoMountingScrews.dimension(dimensions, "headDiameter"),
-			 headHeight: servoMountingScrews.dimension(dimensions, "headHeight"), pose: pose,
-			 solid: MobileBaseCadManager.vitaminMakeCSG(csgdb, screw).transformed(pose)]
+			CSG screwModel = MobileBaseCadManager.vitaminMakeCSG(csgdb, screw)
+			[headDiameter: screwHeadDiameter(dimensions, screwModel),
+			 headHeight: servoMountingScrews.dimension(dimensions, "headHeight"),
+			 boltLength: servoMountingScrews.dimension(dimensions, "boltLength"), pose: pose,
+			 solid: screwModel.transformed(pose)]
 		}
 		Map servoDimensions = Vitamins.getConfiguration(vitamin.getType(), vitamin.getSize())
 		double flangeLength = servoMountingScrews.dimension(servoDimensions, "flangeLongDimention")
 		double bodyLength = servoMountingScrews.dimension(servoDimensions, "servoThickDimentionThickness")
 		double cylinderHeight = (flangeLength - bodyLength) / 2
-		return servoLid.build(servo, extrusion, cylinderHeight, screwGeometry, lidCylinderDiameterAllowance, NumberOfFaces)
+		return servoLid.build(servo, extrusion, cylinderHeight, screwGeometry, lidCylinderDiameterAllowance, NumberOfFaces, lidFitOutset,
+			supportConeHeightRadiusRatio, supportConeProfileSteps)
+	}
+
+	private boolean isServoGeneratedPart(CSG part) {
+		return part.getStorage().getValue("servo-lid").orElse(false)
+			|| part.getStorage().getValue("servo-lid-fit").orElse(false)
+			|| part.getStorage().getValue("servo-screw-support").orElse(false)
 	}
 
 	private void appendGeometry(ArrayList<CSG> back, String stage, Closure generate) {
@@ -409,7 +591,7 @@ class myCadGen implements ICadGenerator{
 		back.addAll(placedVitamins(d.getAbstractLink(i).getPreviousLinkVitamins(),
 				lastLinkAffine,new TransformNR(),true,servoRotation,mountingScrewPairs));
 		for(CSG c:back) {
-			if( c!=null && !c.getStorage().getValue("servo-lid").orElse(false)) {
+			if( c!=null && !isServoGeneratedPart(c)) {
 				c.setManufacturing({return null})
 				c.setIsHole(true);
 			}
@@ -431,7 +613,7 @@ class myCadGen implements ICadGenerator{
 		}
 		back.addAll(placedVitamins(b.getVitamins(),b.getRootListener()));
 		for(CSG c:back) {
-			if (!c.getStorage().getValue("servo-lid").orElse(false))
+			if (!isServoGeneratedPart(c))
 				c.setManufacturing({return null})
 		}
 		for(DHParameterKinematics kin:b.getAllDHChains()) {
