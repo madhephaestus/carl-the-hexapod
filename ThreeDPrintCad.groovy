@@ -232,12 +232,54 @@ class ServoLidFit {
 		fit.setIsHole(true)
 		fit.getStorage().set("servo-lid-fit", true)
 		Log.debug("Servo lid fit: bottom X=" + bottom + "; +X depth=" + depth + "; outset=" + outset
-			+ "; contours=" + profiles.size() + "; triangles=" + fit.getTriCount() + "; exportable hole")
+			+ "; contours=" + profiles.size() + "; triangles=" + fit.getTriCount() + "; internal hole")
 		return fit
 	}
 }
 
+class ChamferedBoxGeometry {
+	CSG build(double width, double depth, double height, double chamfer) {
+		if (![width, depth, height].every { Double.isFinite(it) && it > 0 }
+				|| !Double.isFinite(chamfer) || chamfer < 0 || 2 * chamfer >= Math.min(width, Math.min(depth, height)))
+			throw new IllegalArgumentException("Invalid chamfered box dimensions or chamfer")
+		if (chamfer == 0) return new Cube(width, depth, height).toCSG()
+		CSG box = new CSGManifold3d().hull(
+			new Cube(width - 2 * chamfer, depth, height - 2 * chamfer).toCSG(),
+			new Cube(width, depth - 2 * chamfer, height - 2 * chamfer).toCSG(),
+			new Cube(width - 2 * chamfer, depth - 2 * chamfer, height).toCSG())
+		if (box == null || box.getTriCount() == 0)
+			throw new IllegalStateException("Chamfered box returned no geometry")
+		return box
+	}
+}
+
+class HornHolderBar {
+	final ChamferedBoxGeometry boxGeometry = new ChamferedBoxGeometry()
+
+	CSG build(double side, double offsetX, double height, double holderTop, double chamfer, double thetaRadians,
+			TransformNR hornPose, TransformNR inverseDh, Affine holderFrame, Color color) {
+		if (!Double.isFinite(offsetX) || !Double.isFinite(height) || height <= 0 || !Double.isFinite(holderTop) || !Double.isFinite(thetaRadians))
+			throw new IllegalArgumentException("Invalid horn-holder bar offset or height")
+		if (holderFrame == null)
+			throw new IllegalArgumentException("Link bar requires the horn-holder manipulator")
+		// CSG positive Z rotation has the opposite sign to DH theta;
+		CSG bar = boxGeometry.build(side, side, height, chamfer)
+			.toZMax().movez(holderTop).movex(offsetX)
+			.rotz(-Math.toDegrees(thetaRadians))
+			.transformed(TransformFactory.nrToCSG(hornPose))
+			.transformed(TransformFactory.nrToCSG(inverseDh))
+		bar.setManipulator(holderFrame)
+		bar.setColor(color)
+		bar.setIsHole(false)
+		bar.setIsWireFrame(false)
+		bar.setManufacturing({ CSG incoming -> incoming })
+		bar.getStorage().set("servo-link-bar", true)
+		return bar
+	}
+}
+
 class ServoSupportBlock {
+	final ChamferedBoxGeometry boxGeometry = new ChamferedBoxGeometry()
 	final ServoMountingScrews dimensions
 
 	ServoSupportBlock(ServoMountingScrews dimensions) {
@@ -248,24 +290,11 @@ class ServoSupportBlock {
 		if (!Double.isFinite(clearance) || clearance < 0 || !Double.isFinite(chamfer) || chamfer < 0 || !Double.isFinite(flangeEdge))
 			throw new IllegalArgumentException("Invalid support block clearance, chamfer or flange edge")
 		double width = dimensions.dimension(configuration, "servoThinDimentionThickness") + 2 * clearance
-		double depth = dimensions.dimension(configuration, "flangeLongDimention") + clearance - chamfer
+		double depth = dimensions.dimension(configuration, "flangeLongDimention") - chamfer
 		double front = flangeEdge - chamfer
 		double height = dimensions.dimension(configuration, "servoShaftSideHeight") + clearance
 		double top = dimensions.dimension(configuration, "bottomOfFlangeToTopOfBody") - dimensions.dimension(configuration, "flangeThickness")
-		if (2 * chamfer >= Math.min(width, Math.min(depth, height)))
-			throw new IllegalArgumentException("Support block chamfer is too large for its dimensions")
-		CSG block
-		if (chamfer == 0) {
-			block = new Cube(width, depth, height).toCSG()
-		} else {
-			// Three inset-axis boxes define a chamfered cube without rounding its corners;
-			block = new CSGManifold3d().hull(
-				new Cube(width - 2 * chamfer, depth, height - 2 * chamfer).toCSG(),
-				new Cube(width, depth - 2 * chamfer, height - 2 * chamfer).toCSG(),
-				new Cube(width - 2 * chamfer, depth - 2 * chamfer, height).toCSG())
-		}
-		if (block == null || block.getTriCount() == 0)
-			throw new IllegalStateException("Chamfered servo support block returned no geometry")
+		CSG block = boxGeometry.build(width, depth, height, chamfer)
 		block = block.toZMax().movez(top).movey(front - depth / 2)
 		Log.debug("Servo support block: native XYZ dimensions=[" + width + "," + depth + "," + height
 			+ "]; top Z=" + top + "; center X=0; front Y=" + front + "; flange end Y=" + flangeEdge + "; chamfer=" + chamfer)
@@ -548,6 +577,10 @@ class myCadGen implements ICadGenerator{
 	double supportOpacity = 0.5
 	final ServoLid servoLid = new ServoLid(servoCutter)
 	final ServoBodyPinGroup bodyPinGroup = new ServoBodyPinGroup()
+	final HornHolderBar linkBarBuilder = new HornHolderBar()
+	double linkBarSize = 10
+	double linkBarOffsetX = 23
+	double lastLinkBarRotationDegrees = 35
 	double lidFitOutset = 0.1
 	double supportConeHeightRadiusRatio = 1.0
 	int supportConeProfileSteps = 16
@@ -679,6 +712,12 @@ class myCadGen implements ICadGenerator{
 		}
 		return servoLid.build(servo, extrusion, cylinderHeight, screwGeometry, lidCylinderDiameterAllowance, NumberOfFaces, lidFitOutset,
 			supportConeHeightRadiusRatio, supportConeProfileSteps, chamfer, supportBlocks, supportOpacity)
+	}
+
+	private ArrayList<CSG> outputParts(ArrayList<CSG> parts) {
+		ArrayList<CSG> output = parts.findAll { !it.getStorage().getValue("servo-lid-fit").orElse(false) }
+		Log.debug("Servo CAD output: omitted " + (parts.size() - output.size()) + " internal lid keepaways; returning " + output.size() + " objects")
+		return output
 	}
 
 	private boolean isServoGeneratedPart(CSG part) {
@@ -825,10 +864,26 @@ class myCadGen implements ICadGenerator{
 		}
 		appendGeometry(back, "horn mount") { hornMount(conf.getShaftVitamin(), offset, manipulator) }
 		appendBodyWithPin(back, conf.getElectroMechanicalVitamin().getName(), halfHeight, lastLinkAffine)
+		appendGeometry(back, "horn-holder support bar") {
+			double height = 2 * halfHeight + SupportPinDistanceFromBottom + SupportPinHeight + SERVOhORNCIRCLERHeight
+			double theta = d.getChain().getLinks().get(i).getTheta()
+			double adjustment = i == d.getNumberOfLinks() - 1 ? lastLinkBarRotationDegrees : 0
+			double barAngle = theta - Math.toRadians(adjustment)
+			CSG bar = linkBarBuilder.build(linkBarSize, linkBarOffsetX, height, SERVOhORNCIRCLERHeight, chamfer, barAngle,
+				conf.getShaftVitamin().getLocation(), offset, manipulator,
+				Color.color(Color.PURPLE.getRed(), Color.PURPLE.getGreen(), Color.PURPLE.getBlue(), supportOpacity))
+			bar.getStorage().set("servo-vitamin-owner", conf.getElectroMechanicalVitamin().getName())
+			Log.debug("Servo horn-holder bar: limb=" + d.getScriptingName() + "; link=" + i + "; square side=" + linkBarSize
+				+ "; holder-local X offset=" + linkBarOffsetX + "; holder-local Z=[" + (SERVOhORNCIRCLERHeight - height)
+				+ "," + SERVOhORNCIRCLERHeight + "]; height=" + height
+				+ "; DH theta degrees=" + Math.toDegrees(theta) + "; last-link adjustment degrees=" + adjustment + "; applied Z adjustment degrees=" + (-adjustment) + "; total bar degrees=" + Math.toDegrees(barAngle)
+				+ "; X offset then Z rotation then horn pose then inverse DH; horn-holder/current-link frame")
+			return bar
+		}
 		if (i == d.getNumberOfLinks() - 1) {
 			appendGeometry(back, "foot") { footWithRod(d.getChain().getLinks().get(i), manipulator) }
 		}
-		return back;
+		return outputParts(back);
 	}
 
 	@Override
@@ -849,7 +904,7 @@ class myCadGen implements ICadGenerator{
 			back.add(limbRoot)
 
 		}
-		return back;
+		return outputParts(back);
 	}
 	
 	
