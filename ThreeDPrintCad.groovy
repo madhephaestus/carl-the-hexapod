@@ -4,6 +4,7 @@ import com.neuronrobotics.bowlerstudio.physics.TransformFactory
 import com.neuronrobotics.bowlerstudio.vitamins.Vitamins
 import com.neuronrobotics.sdk.addons.kinematics.DHLink
 import com.neuronrobotics.sdk.addons.kinematics.DHParameterKinematics
+import com.neuronrobotics.sdk.addons.kinematics.VitaminLocation
 import com.neuronrobotics.sdk.addons.kinematics.MobileBase
 import com.neuronrobotics.sdk.addons.kinematics.math.TransformNR
 
@@ -17,17 +18,18 @@ import eu.mihosoft.vrl.v3d.ext.org.poly2tri.PolygonUtil
 import com.neuronrobotics.manifold3d.CSGManifold3d
 import com.neuronrobotics.sdk.common.Log
 import javafx.scene.transform.Affine
+import javafx.scene.paint.Color
 
 
 class ServoInsertionCutter {
-	ArrayList<CSG> build(CSG servo, Closure slice = { solid, plane, backend -> backend.sliceAtZero(solid, plane, 0d) },
+	ArrayList<CSG> build(CSG servo, Closure flangeEdge, Closure slice = { solid, plane, backend -> backend.sliceAtZero(solid, plane, 0d) },
 			Closure extrude = { profile, length -> extrudeProfile(profile, length) },
 			Closure combine = { a, b, subtract, backend -> subtract ? backend.difference(a, b) : backend.union(a, b) }) {
-		String stage = "bounds"
+		String stage = "mounting flange endpoint"
 		try {
-			double length = servo.getMaxX()
+			double length = flangeEdge()
 			if (!Double.isFinite(length) || length <= 0)
-				throw new IllegalArgumentException("Servo X maximum must be finite and positive: " + length)
+				throw new IllegalArgumentException("Servo mounting flange endpoint must be finite and positive: " + length)
 			// This library maps local +Z to world +X with rotY(-90);
 			Transform plane = new Transform().rotY(-90)
 			stage = "YZ slice at X=0"
@@ -74,6 +76,16 @@ class ServoInsertionCutter {
 		}
 	}
 
+	double mountingFlangeEdge(Map dimensions) {
+		double thin = dimensions.servoThinDimentionThickness
+		double thick = dimensions.servoThickDimentionThickness
+		double flange = dimensions.flangeLongDimention
+		if (![thin, thick, flange].every { Double.isFinite(it) && it > 0 } || flange < thick)
+			throw new IllegalArgumentException("Invalid servo body or mounting flange dimensions: " + [thin, thick, flange])
+		// Match servoFactory's shaft origin; rotz(90) maps its +Y flange edge to +X;
+		return thin / 2 + (flange - thick) / 2
+	}
+
 	void reportFailure(String message, Throwable error) {
 		int previousLevel = Log.getMinimumPrintLevel()
 		Log.enableErrorPrint()
@@ -107,9 +119,111 @@ class ServoInsertionCutter {
 	}
 }
 
+class ServoMountingScrews {
+	double dimension(Map configuration, String name) {
+		if (!(configuration[name] instanceof Number))
+			throw new IllegalArgumentException("Missing numeric vitamin configuration: " + name)
+		double value = configuration[name].doubleValue()
+		if (!Double.isFinite(value) || value <= 0)
+			throw new IllegalArgumentException("Invalid vitamin configuration " + name + "=" + value)
+		return value
+	}
+
+	List<VitaminLocation> update(def holder, VitaminLocation servo, String limbName, int limbIndex, int linkNumber,
+			double servoRotation, String screwType, String screwSize, Map servoDimensions, Map screwDimensions,
+			double flangeEdge, double sideClearance, double axisZOffset, double headFaceOffset) {
+		if (limbIndex < 0 || linkNumber < 0)
+			throw new IllegalArgumentException("Screw naming requires the owning limb index and link number")
+		if (![sideClearance, axisZOffset, headFaceOffset].every { Double.isFinite(it) } || sideClearance < 0)
+			throw new IllegalArgumentException("Invalid mounting screw placement offsets")
+		double headDiameter = dimension(screwDimensions, "headDiameter")
+		double headHeight = dimension(screwDimensions, "headHeight")
+		double halfSpacing = (dimension(servoDimensions, "servoThinDimentionThickness") + headDiameter) / 2 + sideClearance
+		double z = -dimension(servoDimensions, "flangeThickness") / 2 + axisZOffset
+		String prefix = "servoMount/" + limbName + "/link-" + linkNumber + "/" + servo.getName() + "/"
+		def desired = [-1, 1].collect { side ->
+			String name = prefix + "limb-" + limbIndex + (side < 0 ? "/minusY" : "/plusY")
+			// Screw shaft points along local -Z; head top is at +headHeight;
+			Transform local = new Transform().rotY(-90)
+				.move(flangeEdge - headHeight + headFaceOffset, side * halfSpacing, z)
+				.rotz(servoRotation - 90)
+			Transform pose = TransformFactory.nrToCSG(servo.getLocation()).apply(local)
+			[name: name, pose: TransformFactory.csgToNR(pose)]
+		}
+		List<VitaminLocation> result = []
+		boolean wasPaused = holder.isPauseEvents()
+		holder.setPauseEvents(true)
+		try {
+			for (def target : desired) {
+				VitaminLocation screw = holder.getVitamins().find { it.getName() == target.name }
+				if (screw == null) {
+					screw = new VitaminLocation(false, target.name, screwType, screwSize, target.pose)
+					screw.setFrame(servo.getFrame())
+					holder.addVitamin(screw)
+				} else {
+					if (screw.getType() != screwType) screw.setType(screwType)
+					if (screw.getSize() != screwSize) screw.setSize(screwSize)
+					if (screw.isScript()) screw.setScript(false)
+					if (screw.getFrame() != servo.getFrame()) screw.setFrame(servo.getFrame())
+					if (screw.getLocation().getXml() != target.pose.getXml()) screw.setLocation(target.pose)
+				}
+				result.add(screw)
+			}
+			// Remove this pair's previous index-based names after limb reordering;
+			for (def stale : holder.getVitamins().findAll { it.getName().startsWith(prefix) && !desired.any { target -> target.name == it.getName() } })
+				holder.removeVitamin(stale)
+		} finally {
+			holder.setPauseEvents(wasPaused)
+		}
+		Log.debug("Servo mounting screws: " + result.collect { it.getName() } + "; " + screwType + " " + screwSize
+			+ "; head face X=" + (flangeEdge + headFaceOffset) + "; Y=+/-" + halfSpacing + "; Z=" + z)
+		return result
+	}
+}
+
+class ServoLid {
+	CSG requireGeometry(CSG shape, String stage) {
+		if (shape == null || shape.getTriCount() == 0)
+			throw new IllegalStateException("Servo lid " + stage + " returned no geometry")
+		return shape
+	}
+
+	CSG build(CSG servo, CSG extrusion, double length, List screws, double diameterAllowance, int faces) {
+		if (screws.size() != 2)
+			throw new IllegalArgumentException("Servo lid requires exactly two registered mounting screws")
+		if (!Double.isFinite(length) || length <= 0 || !Double.isFinite(diameterAllowance) || diameterAllowance <= 0 || faces < 3)
+			throw new IllegalArgumentException("Invalid servo lid cylinder dimensions")
+		def cylinders = screws.collect { screw ->
+			double radius = (screw.headDiameter + diameterAllowance) / 2
+			// The cylinder ends at the screw's head-top plane and extends toward its tip;
+			requireGeometry(new Cylinder(radius, radius, length, faces).toCSG().toZMax()
+				.movez(screw.headHeight).transformed(screw.pose), "cylinder")
+		}
+		def backend = new CSGManifold3d()
+		CSG bridge = requireGeometry(backend.hull(cylinders as CSG[]), "cylinder hull")
+		CSG lid = requireGeometry(backend.union(bridge, extrusion.clone()), "extrusion union")
+		lid = requireGeometry(backend.difference(lid, servo), "servo subtraction")
+		for (def screw : screws)
+			lid = requireGeometry(backend.difference(lid, screw.solid), "screw subtraction")
+		lid.setIsHole(false)
+		lid.setColor(Color.RED)
+		Log.debug("Servo lid: cylinder diameter=" + (screws[0].headDiameter + diameterAllowance)
+			+ "; thickness=" + length + "; triangles=" + lid.getTriCount() + "; red solid; servo and two screws subtracted")
+		return lid
+	}
+}
+
 class myCadGen implements ICadGenerator{
 
 	final ServoInsertionCutter servoCutter = new ServoInsertionCutter()
+	final ServoMountingScrews servoMountingScrews = new ServoMountingScrews()
+	final ServoLid servoLid = new ServoLid()
+	double lidCylinderDiameterAllowance = 0.2
+	String mountingScrewVitaminType = "chamferedScrew"
+	String mountingScrewVitaminSize = "Num4_HalfInch_12"
+	double mountingScrewSideClearance = 1.5
+	double mountingScrewAxisZOffset = 0
+	double mountingScrewHeadFaceOffset = 0
 
 	final double SERVOhORNCIRCLERad = 12
 	final double SERVOhORNCIRCLERHeight = 9
@@ -124,22 +238,43 @@ class myCadGen implements ICadGenerator{
 	public myCadGen(eu.mihosoft.vrl.v3d.parametrics.CSGDatabaseInstance db) {
 		csgdb=db;
 	}
-	private ArrayList<CSG> placedVitamins(def vitamins, Affine manipulator, TransformNR offset = new TransformNR(), boolean wireFrame = true, double servoRotation = 90) {
+	private ArrayList<CSG> placedVitamins(def vitamins, Affine manipulator, TransformNR offset = new TransformNR(), boolean wireFrame = true, double servoRotation = 90, Map mountingScrewPairs = [:]) {
 		ArrayList<CSG> placedParts = []
 		// Bake poses into geometry; CaDoodle creates fresh meshes without mesh-only offsets;
 		for (def vitamin : vitamins.findAll { wireFrame || it.getType() != "hobbyServo" }) {
 			try {
 				CSG origin = MobileBaseCadManager.vitaminMakeCSG(csgdb, vitamin)
 				boolean isServo = vitamin.getType() == "hobbyServo"
-				def parts = isServo ? servoCutter.build(origin.rotz(90)) : [origin]
-				for (CSG part : parts) {
+				def parts = isServo ? servoCutter.build(origin.rotz(90), {
+					servoCutter.mountingFlangeEdge(Vitamins.getConfiguration(vitamin.getType(), vitamin.getSize()))
+				}) : [origin]
+				boolean hasLid = false
+				if (isServo && parts.size() == 2) {
+					try {
+						parts[1] = buildServoLid(vitamin, servoRotation, parts[0], parts[1], mountingScrewPairs.get(vitamin.getName(), []))
+						hasLid = true
+					} catch (VirtualMachineError | ThreadDeath fatal) {
+						throw fatal
+					} catch (Throwable error) {
+						servoCutter.reportFailure("Failed to build servo lid; retaining servo hole geometry", error)
+						parts = [parts[0]]
+					}
+				}
+				for (int partIndex = 0; partIndex < parts.size(); partIndex++) {
+					CSG part = parts[partIndex]
+					boolean isLid = hasLid && partIndex == 1
 					appendGeometry(placedParts, "vitamin " + vitamin.getType()) {
 						CSG local = isServo ? part.rotz(servoRotation-90) : part
 						CSG placed = local.transformed(TransformFactory.nrToCSG(vitamin.getLocation()))
 							.transformed(TransformFactory.nrToCSG(offset))
 						placed.syncProperties(csgdb, origin)
 						if (isServo)
-							placed.setIsHole(true)
+							placed.setIsHole(!isLid)
+						if (isLid) {
+							placed.setColor(Color.RED)
+							placed.getStorage().set("servo-lid", true)
+							placed.setManufacturing({ CSG incoming -> incoming })
+						}
 						placed.setIsWireFrame(isServo ? false : wireFrame)
 						placed.setManipulator(manipulator)
 						return placed
@@ -153,6 +288,25 @@ class myCadGen implements ICadGenerator{
 		}
 		return placedParts
 	}
+	private CSG buildServoLid(def vitamin, double servoRotation, CSG servo, CSG extrusion, List<VitaminLocation> screws) {
+		if (screws.size() != 2)
+			throw new IllegalArgumentException("No complete mounting screw pair for " + vitamin.getName())
+		Transform toSliceFrame = new Transform().rotZ(90 - servoRotation)
+			.apply(TransformFactory.nrToCSG(vitamin.getLocation()).inverse())
+		def screwGeometry = screws.collect { screw ->
+			Map dimensions = Vitamins.getConfiguration(screw.getType(), screw.getSize())
+			Transform pose = toSliceFrame.copy().apply(TransformFactory.nrToCSG(screw.getLocation()))
+			[headDiameter: servoMountingScrews.dimension(dimensions, "headDiameter"),
+			 headHeight: servoMountingScrews.dimension(dimensions, "headHeight"), pose: pose,
+			 solid: MobileBaseCadManager.vitaminMakeCSG(csgdb, screw).transformed(pose)]
+		}
+		Map servoDimensions = Vitamins.getConfiguration(vitamin.getType(), vitamin.getSize())
+		double flangeLength = servoMountingScrews.dimension(servoDimensions, "flangeLongDimention")
+		double bodyLength = servoMountingScrews.dimension(servoDimensions, "servoThickDimentionThickness")
+		double cylinderHeight = (flangeLength - bodyLength) / 2
+		return servoLid.build(servo, extrusion, cylinderHeight, screwGeometry, lidCylinderDiameterAllowance, NumberOfFaces)
+	}
+
 	private void appendGeometry(ArrayList<CSG> back, String stage, Closure generate) {
 		try {
 			CSG shape = generate()
@@ -196,6 +350,32 @@ class myCadGen implements ICadGenerator{
 		foot.setManipulator(manipulator)
 		return foot
 	}
+	private Map registerServoMountingScrews(DHParameterKinematics limb, int linkNumber, double servoRotation) {
+		Map pairs = [:]
+		try {
+			def configuration = limb.getLinkConfiguration(linkNumber)
+			def servos = configuration.getVitamins().findAll { it.getType() == "hobbyServo" }
+			if (servos.isEmpty()) return pairs
+			def manager = MobileBaseCadManager.get(csgdb, configuration)
+			if (manager == null)
+				throw new IllegalStateException("Cannot name mounting screws without the owning CAD manager for " + limb.getScriptingName())
+			int limbIndex = manager.getMobileBase().getAllDHChains().indexOf(limb)
+			Map screwDimensions = Vitamins.getConfiguration(mountingScrewVitaminType, mountingScrewVitaminSize)
+			for (VitaminLocation servo : servos) {
+				Map servoDimensions = Vitamins.getConfiguration(servo.getType(), servo.getSize())
+				pairs[servo.getName()] = servoMountingScrews.update(configuration, servo, limb.getScriptingName(), limbIndex, linkNumber,
+					servoRotation, mountingScrewVitaminType, mountingScrewVitaminSize, servoDimensions, screwDimensions,
+					servoCutter.mountingFlangeEdge(servoDimensions), mountingScrewSideClearance,
+					mountingScrewAxisZOffset, mountingScrewHeadFaceOffset)
+			}
+		} catch (VirtualMachineError | ThreadDeath fatal) {
+			throw fatal
+		} catch (Throwable error) {
+			servoCutter.reportFailure("Failed to register servo mounting screws; retaining servo geometry", error)
+		}
+		return pairs
+	}
+
 	@Override
 	public ArrayList<CSG> generateCad(DHParameterKinematics d, int i) {
 		def conf = d.getLinkConfiguration(i)
@@ -205,6 +385,7 @@ class myCadGen implements ICadGenerator{
 		conf.getElectroMechanicalVitamin().getLocation().setZ(
 			halfHeight - servo.bottomOfFlangeToTopOfBody + servo.flangeThickness)
 		conf.getShaftVitamin().getLocation().setZ(halfHeight)
+		Map mountingScrewPairs = registerServoMountingScrews(d, i, servoRotation)
 		TransformNR offset = d.getDHStep(i).inverse();
 		
 		ArrayList<CSG> back =[]
@@ -213,22 +394,22 @@ class myCadGen implements ICadGenerator{
 		Affine manipulator = d.getListener(i);
 		
 		back.addAll(placedVitamins(d.getAbstractLink(i).getOriginVitamins(),
-				manipulator,offset,false,servoRotation));
+				manipulator,offset,false,servoRotation,mountingScrewPairs));
 		back.addAll(placedVitamins(d.getAbstractLink(i).getDefaultVitamins(),
-				manipulator,new TransformNR(),false,servoRotation));
+				manipulator,new TransformNR(),false,servoRotation,mountingScrewPairs));
 		back.addAll(placedVitamins(d.getAbstractLink(i).getPreviousLinkVitamins(),
-				lastLinkAffine,new TransformNR(),false,servoRotation));
+				lastLinkAffine,new TransformNR(),false,servoRotation,mountingScrewPairs));
 		for(CSG c:back) {
 			c.getStorage().set("no-physics",true)
 		}
 		back.addAll(placedVitamins(d.getAbstractLink(i).getOriginVitamins(),
-				manipulator,offset,true,servoRotation));
+				manipulator,offset,true,servoRotation,mountingScrewPairs));
 		back.addAll(placedVitamins(d.getAbstractLink(i).getDefaultVitamins(),
-				manipulator,new TransformNR(),true,servoRotation));
+				manipulator,new TransformNR(),true,servoRotation,mountingScrewPairs));
 		back.addAll(placedVitamins(d.getAbstractLink(i).getPreviousLinkVitamins(),
-				lastLinkAffine,new TransformNR(),true,servoRotation));
+				lastLinkAffine,new TransformNR(),true,servoRotation,mountingScrewPairs));
 		for(CSG c:back) {
-			if( c!=null) {
+			if( c!=null && !c.getStorage().getValue("servo-lid").orElse(false)) {
 				c.setManufacturing({return null})
 				c.setIsHole(true);
 			}
@@ -250,7 +431,8 @@ class myCadGen implements ICadGenerator{
 		}
 		back.addAll(placedVitamins(b.getVitamins(),b.getRootListener()));
 		for(CSG c:back) {
-			c.setManufacturing({return null})
+			if (!c.getStorage().getValue("servo-lid").orElse(false))
+				c.setManufacturing({return null})
 		}
 		for(DHParameterKinematics kin:b.getAllDHChains()) {
 			CSG limbRoot =new Cube(1).toCSG()
