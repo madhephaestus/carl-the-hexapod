@@ -10,15 +10,106 @@ import com.neuronrobotics.sdk.addons.kinematics.math.TransformNR
 import eu.mihosoft.vrl.v3d.CSG
 import eu.mihosoft.vrl.v3d.Cube
 import eu.mihosoft.vrl.v3d.Cylinder
-import eu.mihosoft.vrl.v3d.Extrude
-import eu.mihosoft.vrl.v3d.Slice
 import eu.mihosoft.vrl.v3d.Sphere
 import eu.mihosoft.vrl.v3d.Transform
-import eu.mihosoft.vrl.v3d.Vector3d
+import eu.mihosoft.vrl.v3d.Polygon
+import eu.mihosoft.vrl.v3d.ext.org.poly2tri.PolygonUtil
+import com.neuronrobotics.manifold3d.CSGManifold3d
+import com.neuronrobotics.sdk.common.Log
 import javafx.scene.transform.Affine
 
 
+class ServoInsertionCutter {
+	ArrayList<CSG> build(CSG servo, Closure slice = { solid, plane, backend -> backend.sliceAtZero(solid, plane, 0d) },
+			Closure extrude = { profile, length -> extrudeProfile(profile, length) },
+			Closure combine = { a, b, subtract, backend -> subtract ? backend.difference(a, b) : backend.union(a, b) }) {
+		String stage = "bounds"
+		try {
+			double length = servo.getMaxX()
+			if (!Double.isFinite(length) || length <= 0)
+				throw new IllegalArgumentException("Servo X maximum must be finite and positive: " + length)
+			// This library maps local +Z to world +X with rotY(-90);
+			Transform plane = new Transform().rotY(-90)
+			stage = "YZ slice at X=0"
+			def backend = new CSGManifold3d()
+			def profiles = slice(servo, plane, backend)
+			if (profiles == null || profiles.isEmpty())
+				throw new IllegalArgumentException("Empty servo slice: YZ plane at X=0 produced no contours")
+			def rings = profiles.collect { profile ->
+				def points = profile.getPoints()
+				double area = 0
+				for (int j = 0; j < points.size(); j++) {
+					def a = points[j]
+					def b = points[(j + 1) % points.size()]
+					area += a.x * b.y - b.x * a.y
+				}
+				if (points.size() < 3 || !Double.isFinite(area) || area == 0)
+					throw new IllegalArgumentException("Invalid slice contour")
+				[area: area, profile: area > 0 ? profile : profile.flipped()]
+			}.sort { a, b -> Math.abs(b.area) <=> Math.abs(a.area) }
+			if (rings[0].area < 0)
+				throw new IllegalArgumentException("Slice has no enclosing exterior contour")
+			stage = "extrusion of exterior contour"
+			CSG channel = requireGeometry(extrude(rings[0].profile, length))
+			// Enclosing contours precede holes and nested islands;
+			for (int i = 1; i < rings.size(); i++) {
+				stage = "extrusion of contour " + i
+				CSG solid = requireGeometry(extrude(rings[i].profile, length))
+				stage = "combination of contour " + i
+				channel = requireGeometry(combine(channel, solid, rings[i].area < 0, backend))
+			}
+			stage = "channel placement"
+			channel = requireGeometry(channel.transformed(plane))
+			stage = "subtract servo from extrusion"
+			CSG clearance = requireGeometry(combine(channel, servo, true, backend))
+			Log.debug("Servo insertion cutter: " + profiles.size() + " YZ contours at X=0; +X extrusion=" + length
+				+ "; servo triangles=" + servo.getTriCount() + "; channel triangles=" + channel.getTriCount()
+				+ "; clearance triangles=" + clearance.getTriCount() + "; returning two separate objects")
+			return [servo, clearance]
+		} catch (VirtualMachineError | ThreadDeath fatal) {
+			throw fatal
+		} catch (Throwable error) {
+			reportFailure("Servo insertion cutter failed during " + stage + "; retaining servo-only hole geometry", error)
+			return [servo]
+		}
+	}
+
+	void reportFailure(String message, Throwable error) {
+		int previousLevel = Log.getMinimumPrintLevel()
+		Log.enableErrorPrint()
+		Log.setMinimumPrintLevel(Math.min(previousLevel, Log.getMinimumPrintLevel()))
+		Log.error(message)
+		Log.error(error)
+	}
+
+	private CSG requireGeometry(CSG solid) {
+		if (solid == null || solid.getTriCount() == 0)
+			throw new IllegalStateException("Geometry operation returned no polygons")
+		return solid
+	}
+
+	private CSG extrudeProfile(Polygon profile, double length) {
+		// Build caps and sides explicitly; propagate triangulation errors instead of returning a placeholder cube;
+		Transform rise = new Transform().movez(length)
+		def faces = []
+		for (Polygon triangle : PolygonUtil.triangulatePolygon(profile)) {
+			faces.add(triangle.flipped())
+			faces.add(triangle.transformed(rise))
+		}
+		def bottom = profile.getPoints()
+		def top = profile.transformed(rise).getPoints()
+		for (int i = 0; i < bottom.size(); i++) {
+			int next = (i + 1) % bottom.size()
+			faces.add(Polygon.fromPoints([bottom[next], top[i], bottom[i]]))
+			faces.add(Polygon.fromPoints([bottom[next], top[next], top[i]]))
+		}
+		return requireGeometry(new CSG(faces))
+	}
+}
+
 class myCadGen implements ICadGenerator{
+
+	final ServoInsertionCutter servoCutter = new ServoInsertionCutter()
 
 	final double SERVOhORNCIRCLERad = 12
 	final double SERVOhORNCIRCLERHeight = 9
@@ -34,44 +125,45 @@ class myCadGen implements ICadGenerator{
 		csgdb=db;
 	}
 	private ArrayList<CSG> placedVitamins(def vitamins, Affine manipulator, TransformNR offset = new TransformNR(), boolean wireFrame = true, double servoRotation = 90) {
-		// Bake poses into geometry; CaDoodle creates fresh meshes without mesh-only offsets
-		return vitamins.findAll { wireFrame || it.getType() != "hobbyServo" }.collect { vitamin ->
-			CSG origin = MobileBaseCadManager.vitaminMakeCSG(csgdb, vitamin)
-			boolean isServo = vitamin.getType() == "hobbyServo"
-			CSG local = isServo ? servoInsertionCutter(origin.rotz(90)).rotz(servoRotation-90) : origin
-			CSG placed = local.transformed(TransformFactory.nrToCSG(vitamin.getLocation()))
-				.transformed(TransformFactory.nrToCSG(offset))
-			placed.syncProperties(csgdb, origin)
-			if (isServo)
-				placed.setIsHole(true)
-			placed.setIsWireFrame(wireFrame)
-			placed.setManipulator(manipulator)
-			return placed
-		}
-	}
-	private CSG servoInsertionCutter(CSG servo) {
-		double length = servo.getMaxY()
-		if (length <= 0)
-			throw new IllegalArgumentException("Servo Y maximum must be positive for the insertion cutter")
-		Transform plane = new Transform().rotY(-90)
-		def profiles = Slice.atHeight(servo.transformed(plane.inverse()), 0, CSG.getManifold())
-		def sweeps = profiles.collect { profile ->
-			def points = profile.getPoints()
-			double area = 0
-			for (int j = 0; j < points.size(); j++) {
-				def a = points[j]
-				def b = points[(j+1) % points.size()]
-				area += a.x*b.y - b.x*a.y
+		ArrayList<CSG> placedParts = []
+		// Bake poses into geometry; CaDoodle creates fresh meshes without mesh-only offsets;
+		for (def vitamin : vitamins.findAll { wireFrame || it.getType() != "hobbyServo" }) {
+			try {
+				CSG origin = MobileBaseCadManager.vitaminMakeCSG(csgdb, vitamin)
+				boolean isServo = vitamin.getType() == "hobbyServo"
+				def parts = isServo ? servoCutter.build(origin.rotz(90)) : [origin]
+				for (CSG part : parts) {
+					appendGeometry(placedParts, "vitamin " + vitamin.getType()) {
+						CSG local = isServo ? part.rotz(servoRotation-90) : part
+						CSG placed = local.transformed(TransformFactory.nrToCSG(vitamin.getLocation()))
+							.transformed(TransformFactory.nrToCSG(offset))
+						placed.syncProperties(csgdb, origin)
+						if (isServo)
+							placed.setIsHole(true)
+						placed.setIsWireFrame(isServo ? false : wireFrame)
+						placed.setManipulator(manipulator)
+						return placed
+					}
+				}
+			} catch (VirtualMachineError | ThreadDeath fatal) {
+				throw fatal
+			} catch (Throwable error) {
+				servoCutter.reportFailure("Failed to load vitamin " + vitamin.getType() + "; retaining previously generated geometry", error)
 			}
-			[area: area, solid: Extrude.extrude(new Vector3d(0, 0, length), area > 0 ? profile : profile.flipped())]
-		}.sort { a, b -> Math.abs(b.area) <=> Math.abs(a.area) }
-		if (sweeps.isEmpty())
-			throw new IllegalArgumentException("Servo does not intersect the YZ plane at X=0")
-		// Apply containing outlines before nested holes and islands
-		CSG channel = sweeps[0].solid
-		for (def sweep : sweeps.drop(1))
-			channel = sweep.area > 0 ? channel.union(sweep.solid) : channel.difference(sweep.solid)
-		return servo.union(channel.transformed(plane))
+		}
+		return placedParts
+	}
+	private void appendGeometry(ArrayList<CSG> back, String stage, Closure generate) {
+		try {
+			CSG shape = generate()
+			if (shape == null || shape.getTriCount() == 0)
+				throw new IllegalStateException(stage + " returned no geometry")
+			back.add(shape)
+		} catch (VirtualMachineError | ThreadDeath fatal) {
+			throw fatal
+		} catch (Throwable error) {
+			servoCutter.reportFailure("Failed to generate " + stage + "; retaining previously generated geometry", error)
+		}
 	}
 	private CSG hornMount(def hornVitamin, TransformNR offset, Affine manipulator) {
 		CSG horn = MobileBaseCadManager.vitaminMakeCSG(csgdb, hornVitamin)
@@ -113,7 +205,6 @@ class myCadGen implements ICadGenerator{
 		conf.getElectroMechanicalVitamin().getLocation().setZ(
 			halfHeight - servo.bottomOfFlangeToTopOfBody + servo.flangeThickness)
 		conf.getShaftVitamin().getLocation().setZ(halfHeight)
-		MobileBaseCadManager manager  = MobileBaseCadManager.get(csgdb,d.getLinkConfiguration(i));
 		TransformNR offset = d.getDHStep(i).inverse();
 		
 		ArrayList<CSG> back =[]
@@ -121,37 +212,31 @@ class myCadGen implements ICadGenerator{
 		Affine lastLinkAffine = i==0? d.getRootListener() :d.getListener(i-1);
 		Affine manipulator = d.getListener(i);
 		
-		if(manager!=null) {
-			back.addAll(placedVitamins(d.getAbstractLink(i).getOriginVitamins(),
+		back.addAll(placedVitamins(d.getAbstractLink(i).getOriginVitamins(),
 				manipulator,offset,false,servoRotation));
-			back.addAll(placedVitamins(d.getAbstractLink(i).getDefaultVitamins(),
+		back.addAll(placedVitamins(d.getAbstractLink(i).getDefaultVitamins(),
 				manipulator,new TransformNR(),false,servoRotation));
-			back.addAll(placedVitamins(d.getAbstractLink(i).getPreviousLinkVitamins(),
+		back.addAll(placedVitamins(d.getAbstractLink(i).getPreviousLinkVitamins(),
 				lastLinkAffine,new TransformNR(),false,servoRotation));
-		}else{
-			println "No manager found for "+d.getScriptingName()+" "+i
-		}
 		for(CSG c:back) {
 			c.getStorage().set("no-physics",true)
 		}
-		if(manager!=null) {
-			back.addAll(placedVitamins(d.getAbstractLink(i).getOriginVitamins(),
+		back.addAll(placedVitamins(d.getAbstractLink(i).getOriginVitamins(),
 				manipulator,offset,true,servoRotation));
-			back.addAll(placedVitamins(d.getAbstractLink(i).getDefaultVitamins(),
+		back.addAll(placedVitamins(d.getAbstractLink(i).getDefaultVitamins(),
 				manipulator,new TransformNR(),true,servoRotation));
-			back.addAll(placedVitamins(d.getAbstractLink(i).getPreviousLinkVitamins(),
+		back.addAll(placedVitamins(d.getAbstractLink(i).getPreviousLinkVitamins(),
 				lastLinkAffine,new TransformNR(),true,servoRotation));
-		}
 		for(CSG c:back) {
 			if( c!=null) {
 				c.setManufacturing({return null})
 				c.setIsHole(true);
 			}
 		}
-		back.add(hornMount(conf.getShaftVitamin(), offset, manipulator))
-		back.add(supportPin(halfHeight, lastLinkAffine))
+		appendGeometry(back, "horn mount") { hornMount(conf.getShaftVitamin(), offset, manipulator) }
+		appendGeometry(back, "support pin") { supportPin(halfHeight, lastLinkAffine) }
 		if (i == d.getNumberOfLinks() - 1) {
-			back.add(footWithRod(d.getChain().getLinks().get(i), manipulator))
+			appendGeometry(back, "foot") { footWithRod(d.getChain().getLinks().get(i), manipulator) }
 		}
 		return back;
 	}
