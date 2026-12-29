@@ -1129,6 +1129,7 @@ class myCadGen implements ICadGenerator{
 	double mountingScrewAxisZOffset = 0
 	double mountingScrewHeadFaceOffset = 0
 	double chamfer = 1
+	double loftChamferOffset = 0.1
 	final double SERVOhORNCIRCLERad = 12
 	final double SERVOhORNCIRCLERHeight = 9
 	final double SupportPinDistanceFromBottom = 2
@@ -1537,8 +1538,8 @@ class myCadGen implements ICadGenerator{
 			Map barFace = faceLoft.facing(bar, faceLoft.center(box, frame), frame)
 			Map boxFace = faceLoft.facing(box, faceLoft.center(bar, frame), frame)
 			def cutouts = assemblyCutters(parts, owner)
-			Polygon barProfile = faceLoft.prepare(bar, barFace, chamfer)
-			Polygon boxProfile = faceLoft.prepare(box, boxFace, chamfer)
+			Polygon barProfile = faceLoft.prepare(bar, barFace, chamfer + loftChamferOffset)
+			Polygon boxProfile = faceLoft.prepare(box, boxFace, chamfer + loftChamferOffset)
 			CSG joined = faceLoft.join(box.solid, bar, barProfile, boxProfile, csgdb, cutouts)
 			joined.getStorage().set("servo-body-bar-loft", true)
 			parts.set(parts.indexOf(body), joined)
@@ -1585,8 +1586,8 @@ class myCadGen implements ICadGenerator{
 			Affine frame = foot.frame
 			Map barFace = faceLoft.ordinal(bar, "+X", frame)
 			Map pinFace = faceLoft.ordinal(foot, "+Z", frame)
-			Polygon barProfile = faceLoft.prepare(bar, barFace, chamfer)
-			Polygon pinProfile = faceLoft.prepare(foot, pinFace, chamfer)
+			Polygon barProfile = faceLoft.prepare(bar, barFace, chamfer + loftChamferOffset)
+			Polygon pinProfile = faceLoft.prepare(foot, pinFace, chamfer + loftChamferOffset)
 			CSG joined = faceLoft.join(foot.solid, bar, barProfile, pinProfile, csgdb)
 			joined.getStorage().set("servo-foot-bar-loft", true)
 			parts.add(joined)
