@@ -1,6 +1,7 @@
 import com.neuronrobotics.bowlerstudio.creature.ICadGenerator
 import com.neuronrobotics.bowlerstudio.creature.MobileBaseCadManager
 import com.neuronrobotics.bowlerstudio.physics.TransformFactory
+import com.neuronrobotics.bowlerstudio.scripting.cadoodle.PrintedPartPhysicalMetadata
 import com.neuronrobotics.bowlerstudio.vitamins.Vitamins
 import com.neuronrobotics.sdk.addons.kinematics.DHLink
 import com.neuronrobotics.sdk.addons.kinematics.DHParameterKinematics
@@ -1024,6 +1025,8 @@ class myCadGen implements ICadGenerator{
 						CSG placed = local.transformed(TransformFactory.nrToCSG(vitamin.getLocation()))
 							.transformed(TransformFactory.nrToCSG(offset))
 						placed.syncProperties(csgdb, origin)
+						if (isLid || isSupport)
+							PrintedPartPhysicalMetadata.clearInheritedMass(placed)
 						if (isServo)
 							placed.setIsHole(!(isLid || isSupport))
 						if (isLid) {
