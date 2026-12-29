@@ -179,6 +179,33 @@ class NamedVitaminPair {
 	}
 }
 
+class PinSideScrew {
+	VitaminLocation update(def holder, VitaminFrame frame, String name, String screwType, String screwSize,
+			TransformNR pose) {
+		if (name == null || name.isEmpty())
+			throw new IllegalArgumentException("Pin-side screw requires a name")
+		boolean wasPaused = holder.isPauseEvents()
+		holder.setPauseEvents(true)
+		try {
+			VitaminLocation screw = holder.getVitamins().find { it.getName() == name }
+			if (screw == null) {
+				screw = new VitaminLocation(false, name, screwType, screwSize, pose)
+				screw.setFrame(frame)
+				holder.addVitamin(screw)
+			} else {
+				if (screw.getType() != screwType) screw.setType(screwType)
+				if (screw.getSize() != screwSize) screw.setSize(screwSize)
+				if (screw.isScript()) screw.setScript(false)
+				if (screw.getFrame() != frame) screw.setFrame(frame)
+				if (screw.getLocation().getXml() != pose.getXml()) screw.setLocation(pose)
+			}
+			return screw
+		} finally {
+			holder.setPauseEvents(wasPaused)
+		}
+	}
+}
+
 class ServoMountingScrews {
 	final NamedVitaminPair vitaminPair = new NamedVitaminPair()
 	double dimension(Map configuration, String name) {
@@ -319,13 +346,13 @@ class ChamferedBoxGeometry {
 class HornHolderBar {
 	final ChamferedBoxGeometry boxGeometry = new ChamferedBoxGeometry()
 
-	Map recipe(double side, double offsetX, double height, double holderTop, double chamfer, double thetaRadians,
+	Map recipe(double side, double thickness, double offsetX, double height, double holderTop, double chamfer, double thetaRadians,
 			TransformNR hornPose, TransformNR inverseDh, Affine holderFrame, Color color) {
-		if (!Double.isFinite(offsetX) || !Double.isFinite(height) || height <= 0 || !Double.isFinite(holderTop) || !Double.isFinite(thetaRadians))
-			throw new IllegalArgumentException("Invalid horn-holder bar offset or height")
+		if (!Double.isFinite(thickness) || thickness <= 0 || !Double.isFinite(offsetX) || !Double.isFinite(height) || height <= 0 || !Double.isFinite(holderTop) || !Double.isFinite(thetaRadians))
+			throw new IllegalArgumentException("Invalid horn-holder bar thickness, offset or height")
 		if (holderFrame == null)
 			throw new IllegalArgumentException("Link bar requires the horn-holder manipulator")
-		CSG source = boxGeometry.build(3, side, height, chamfer).toZMax().movez(holderTop)
+		CSG source = boxGeometry.build(thickness, side, height, chamfer).toZMax().movez(holderTop)
 		// Keep the original ordinal axes separate from the final placement;
 		Transform pose = TransformFactory.nrToCSG(inverseDh).apply(TransformFactory.nrToCSG(hornPose))
 			.apply(new Transform().rotZ(-Math.toDegrees(thetaRadians))).apply(new Transform().movex(offsetX))
@@ -339,9 +366,9 @@ class HornHolderBar {
 		return [source: source, pose: pose, frame: holderFrame, solid: bar]
 	}
 
-	CSG build(double side, double offsetX, double height, double holderTop, double chamfer, double thetaRadians,
+	CSG build(double side, double thickness, double offsetX, double height, double holderTop, double chamfer, double thetaRadians,
 			TransformNR hornPose, TransformNR inverseDh, Affine holderFrame, Color color) {
-		return recipe(side, offsetX, height, holderTop, chamfer, thetaRadians, hornPose, inverseDh, holderFrame, color).solid
+		return recipe(side, thickness, offsetX, height, holderTop, chamfer, thetaRadians, hornPose, inverseDh, holderFrame, color).solid
 	}
 }
 
@@ -379,6 +406,7 @@ class SupportPinGeometry {
 class PinSideBracket {
 	final SupportPinGeometry pinGeometry = new SupportPinGeometry()
 	final ChamferedBoxGeometry boxGeometry = new ChamferedBoxGeometry()
+	final ServoScrewSupport receiverBuilder = new ServoScrewSupport()
 
 	CSG requireGeometry(CSG shape, String stage) {
 		if (shape == null || shape.getTriCount() == 0)
@@ -386,48 +414,93 @@ class PinSideBracket {
 		return shape
 	}
 
-	Map build(Map bar, Transform pinPose, double radius, double height, double margin, double fitOutset,
-			double length, double width, double chamfer, int faces) {
-		if (bar.frame == null || ![radius, height, length, width].every { Double.isFinite(it) && it > 0 }
-				|| ![margin, fitOutset].every { Double.isFinite(it) && it >= 0 })
-			throw new IllegalArgumentException("Pin-side bracket requires a frame, positive dimensions and nonnegative radial allowances")
+	double towardBarDegrees(Map bar, Transform pinPose) {
 		CSG source = bar.source
 		Vector3d center = new Vector3d((source.getMinX()+source.getMaxX())/2,
 			(source.getMinY()+source.getMaxY())/2, (source.getMinZ()+source.getMaxZ())/2)
 		Vector3d toward = pinPose.inverse().apply(bar.pose).transform(center)
 		if (Math.hypot(toward.x, toward.y) == 0)
 			throw new IllegalArgumentException("Cannot align pin bracket to a bar on the pin axis")
-		double angle = Math.atan2(toward.y, toward.x)
+		return Math.atan2(toward.y, toward.x)
+	}
+
+	Transform screwPlacementTransform(double length, double headDiameter, double headHeight, double angle) {
+		if (![length, headDiameter, headHeight].every { Double.isFinite(it) && it > 0 } || !Double.isFinite(angle))
+			throw new IllegalArgumentException("Invalid pin-side screw placement dimensions")
+		// Vertical screw; head end face flush with the pin-side face and shaft pointing up;
+		// its x edge lines up with the rectangle edge near the bar connection, y centered;
+		return new Transform().rotY(180).movez(headHeight)
+			.move(length - headDiameter / 2, 0, 0).rotz(-Math.toDegrees(angle))
+	}
+
+	Map build(Map bar, Transform pinPose, double radius, double height, double margin, double fitOutset,
+			double length, double width, double chamfer, int faces, Map screw, double diameterAllowance,
+			double coneHeightRadiusRatio, int profileSteps, double opacity) {
+		if (bar.frame == null || ![radius, height, length, width].every { Double.isFinite(it) && it > 0 }
+				|| ![margin, fitOutset].every { Double.isFinite(it) && it >= 0 })
+			throw new IllegalArgumentException("Pin-side bracket requires a frame, positive dimensions and nonnegative radial allowances")
+		for (String key : ["headDiameter", "headHeight", "boltLength"])
+			if (!(screw[key] instanceof Number) || !Double.isFinite(screw[key].doubleValue()) || screw[key].doubleValue() <= 0)
+				throw new IllegalArgumentException("Invalid pin-side screw dimension: " + key)
+		if (screw.model == null || screw.model.getTriCount() == 0)
+			throw new IllegalArgumentException("Pin-side screw requires a vitamin model")
+		if (![diameterAllowance, coneHeightRadiusRatio, opacity].every { Double.isFinite(it) }
+				|| diameterAllowance <= 0 || coneHeightRadiusRatio <= 0 || opacity < 0 || opacity > 1 || profileSteps < 2)
+			throw new IllegalArgumentException("Invalid pin-side screw receiver parameters")
+		double angle = towardBarDegrees(bar, pinPose)
 		double bracketHeight = height - 2 * fitOutset
 		if (bracketHeight <= 0)
 			throw new IllegalArgumentException("Axial pin clearance leaves no bracket height")
 		CSG outer = pinGeometry.build(radius + margin, bracketHeight, chamfer, faces).transformed(pinPose)
 		CSG rectangle = boxGeometry.build(length, width, bracketHeight, chamfer).toZMin().movex(length / 2)
-			.rotz(-Math.toDegrees(angle)).transformed(pinPose)
+			.rotz(-Math.toDegrees(angle)).transformed(pinPose).setManipulator(bar.frame)
 		CSG keepaway = pinGeometry.build(radius + fitOutset, height, chamfer, faces).transformed(pinPose)
 			.setManipulator(bar.frame).setIsHole(true)
 		keepaway.getStorage().set("support-pin-clearance", true)
+		Transform screwPlacement = screwPlacementTransform(length, screw.headDiameter, screw.headHeight, angle)
+		CSG screwSolid = requireGeometry(screw.model.transformed(screwPlacement).transformed(pinPose), "pin-side screw")
+			.setManipulator(bar.frame).setIsHole(true)
+		screwSolid.getStorage().set("pin-side-screw", true)
 		def backend = new CSGManifold3d()
-		CSG bracket = requireGeometry(backend.difference(backend.union(outer, rectangle), keepaway), "pin keepaway subtraction")
-		bracket.setManipulator(bar.frame)
-		bracket.setIsHole(false)
-		// Cut only the new bearing/brace; the existing support pin must survive later grouping;
-		CSG combined = requireGeometry(backend.union(bar.solid, bracket), "bar union")
+		// The pin-side piece stays a separate part; it is never grouped with the main bracket;
+		CSG pinSide = requireGeometry(backend.difference(backend.union(outer, rectangle), keepaway), "pin keepaway subtraction")
+		pinSide = requireGeometry(backend.difference(pinSide, screwSolid), "pin-side screw subtraction")
 		for (CSG cutter : bar.getOrDefault("cutouts", []))
-			combined = requireGeometry(backend.difference(combined, cutter), "existing horn clearance subtraction")
-		combined.setColor(bar.solid.getColor())
-		combined.setManipulator(bar.frame)
-		combined.setIsHole(false)
-		combined.setIsWireFrame(false)
-		combined.setManufacturing({ CSG incoming -> incoming })
-		combined.getStorage().set("servo-link-bar", true)
-		combined.getStorage().set("pin-side-bracket", true)
-		if (bar.solid.getStorage().getValue("horn-bar-brace").orElse(false)) combined.getStorage().set("horn-bar-brace", true)
+			pinSide = requireGeometry(backend.difference(pinSide, cutter), "existing horn clearance subtraction")
+		pinSide.setManipulator(bar.frame)
+		pinSide.setColor(Color.color(0, 1, 0, opacity))
+		pinSide.setIsHole(false)
+		pinSide.setIsWireFrame(false)
+		pinSide.setManufacturing({ CSG incoming -> incoming })
+		pinSide.getStorage().set("pin-side-bracket", true)
+		def owner = bar.solid.getStorage().getValue("servo-vitamin-owner")
+		if (owner.isPresent()) pinSide.getStorage().set("servo-vitamin-owner", owner.get())
+		// The main bracket receives the screw receiver lug, then loses the screw and the pin-side rectangle;
+		CSG lug = requireGeometry(receiverBuilder.screwReceiverLug(screw, diameterAllowance, faces,
+				coneHeightRadiusRatio, profileSteps, screw.headHeight), "screw receiver lug")
+			.transformed(screwPlacement).transformed(pinPose)
+		CSG main = requireGeometry(backend.union(bar.solid, lug), "receiver lug union")
+		main = requireGeometry(backend.difference(main, screwSolid), "main bracket screw subtraction")
+		main = requireGeometry(backend.difference(main, rectangle), "support pin rectangle subtraction")
+		for (CSG cutter : bar.getOrDefault("cutouts", []))
+			main = requireGeometry(backend.difference(main, cutter), "existing horn clearance subtraction")
+		main.setColor(bar.solid.getColor())
+		main.setManipulator(bar.frame)
+		main.setIsHole(false)
+		main.setIsWireFrame(false)
+		main.setManufacturing({ CSG incoming -> incoming })
+		main.getStorage().set("servo-link-bar", true)
+		if (owner.isPresent()) main.getStorage().set("servo-vitamin-owner", owner.get())
+		if (bar.solid.getStorage().getValue("horn-bar-brace").orElse(false)) main.getStorage().set("horn-bar-brace", true)
 		Log.debug("Pin-side bracket: radius=" + radius + "; keepaway radius=" + (radius + fitOutset)
 			+ "; outer radius=" + (radius + margin) + "; pin height=" + height + "; bracket height=" + bracketHeight
 			+ "; outer face flush; inner axial gap=" + (2 * fitOutset) + "; rectangle=[" + length + "," + width + "," + bracketHeight
-			+ "]; toward-bar degrees=" + Math.toDegrees(angle) + "; pre-cut before bar union; triangles=" + combined.getTriCount())
-		return [solid: combined, bracket: bracket, keepaway: keepaway]
+			+ "]; toward-bar degrees=" + Math.toDegrees(angle)
+			+ "; screw head diameter=" + screw.headDiameter + "; screw cut from the pin-side piece and the main bracket"
+			+ "; receiver lug added to the main bracket before the screw and rectangle subtraction"
+			+ "; pin-side piece separate in transparent green; triangles=" + pinSide.getTriCount())
+		return [solid: main, bracket: pinSide, keepaway: keepaway, rectangle: rectangle,
+				screwSolid: screwSolid, screwPlacement: screwPlacement]
 	}
 }
 
@@ -562,6 +635,27 @@ class ServoScrewSupport {
 			}
 		}
 		return requireGeometry(new CSGManifold3d().hull(points), "parabolic cap")
+	}
+
+	CSG screwReceiverLug(Map screw, double diameterAllowance, int faces, double coneHeightRadiusRatio,
+			int profileSteps, double plateThickness) {
+		for (String key : ["headDiameter", "headHeight", "boltLength"])
+			if (!(screw[key] instanceof Number) || !Double.isFinite(screw[key].doubleValue()) || screw[key].doubleValue() <= 0)
+				throw new IllegalArgumentException("Invalid screw receiver lug dimension: " + key)
+		if (!Double.isFinite(diameterAllowance) || diameterAllowance <= 0 || faces < 3
+				|| !Double.isFinite(coneHeightRadiusRatio) || coneHeightRadiusRatio <= 0 || profileSteps < 2
+				|| !Double.isFinite(plateThickness) || plateThickness <= 0 || plateThickness > screw.headHeight.doubleValue())
+			throw new IllegalArgumentException("Invalid screw receiver lug parameters")
+		double radius = (screw.headDiameter.doubleValue() + diameterAllowance) / 2
+		double cylinderLength = screw.boltLength.doubleValue() - plateThickness
+		if (cylinderLength <= 0)
+			throw new IllegalArgumentException("Screw boltLength must exceed receiver plate thickness: " + screw.boltLength + " <= " + plateThickness)
+		double coneHeight = radius * coneHeightRadiusRatio
+		// Same construction as the lid screw support: a cylinder around the shaft and a parabolic cap at its far end;
+		double plateBottom = screw.headHeight.doubleValue() - plateThickness
+		CSG cylinder = new Cylinder(radius, radius, cylinderLength, faces).toCSG().toZMax().movez(plateBottom)
+		CSG cap = parabolicCap(radius, coneHeight, faces, profileSteps).movez(plateBottom - cylinderLength)
+		return requireGeometry(new CSGManifold3d().hull(cylinder, cap), "screw receiver lug")
 	}
 
 	CSG build(CSG servo, List screws, double lidThickness, double diameterAllowance, int faces,
@@ -953,6 +1047,7 @@ class myCadGen implements ICadGenerator{
 	final HornBarBrace hornBarBrace = new HornBarBrace()
 	final SupportPinGeometry supportPinGeometry = new SupportPinGeometry()
 	final PinSideBracket pinSideBracket = new PinSideBracket()
+	final PinSideScrew pinSideScrew = new PinSideScrew()
 	final ScrewAccessPath screwAccessPath = new ScrewAccessPath()
 	double hornScrewAngleDegrees = 23
 	double hornScrewTipInset = 4
@@ -966,7 +1061,10 @@ class myCadGen implements ICadGenerator{
 	double footPinRadius = 5
 	double footRadius = 7.5
 	double linkBarSize = 10
-	double linkBarOffsetX = 19
+	double linkBarThickness = 5
+	double linkBarOffsetX = 21
+	// Extend both bracket rectangles this much past the bar axis so they overlap the bar by at least the chamfer length
+	double bracketRectangleExtension = 1
 	double lastLinkBarRotationDegrees = 35
 	double lidFitOutset = 0.1
 	double supportConeHeightRadiusRatio = 1.0
@@ -1020,6 +1118,7 @@ class myCadGen implements ICadGenerator{
 					boolean isLid = part.getStorage().getValue("servo-lid").orElse(false)
 					boolean isFitHole = part.getStorage().getValue("servo-lid-fit").orElse(false)
 					boolean isSupport = part.getStorage().getValue("servo-screw-support").orElse(false)
+					boolean fullHorn = vitamin.getType() == linkShaftVitaminType
 					appendGeometry(placedParts, "vitamin " + vitamin.getType()) {
 						CSG local = isServo ? part.rotz(servoRotation-90) : part
 						CSG placed = local.transformed(TransformFactory.nrToCSG(vitamin.getLocation()))
@@ -1045,6 +1144,8 @@ class myCadGen implements ICadGenerator{
 							placed.getStorage().set("servo-vitamin-owner", vitamin.getName())
 							placed.setManufacturing({ CSG incoming -> incoming })
 						}
+						if (fullHorn)
+							placed.getStorage().set("full-horn-display", true)
 						if (isServo && partIndex == 0) {
 							placed.getStorage().set("servo-cutout", true)
 							placed.getStorage().set("servo-vitamin-owner", vitamin.getName())
@@ -1136,11 +1237,14 @@ class myCadGen implements ICadGenerator{
 	}
 
 	private ArrayList<CSG> outputParts(ArrayList<CSG> parts) {
+		// The full horn is replaced by the trunked horn hole; keepaways and screw paths remain internal cutters;
 		ArrayList<CSG> output = parts.findAll { !it.getStorage().getValue("servo-lid-fit").orElse(false)
-			&& !it.getStorage().getValue("screw-access-path").orElse(false) }
+			&& !it.getStorage().getValue("screw-access-path").orElse(false)
+			&& !it.getStorage().getValue("full-horn-display").orElse(false) }
 		Log.debug("Servo CAD output: omitted " + parts.count { it.getStorage().getValue("servo-lid-fit").orElse(false) }
-			+ " lid keepaways and " + parts.count { it.getStorage().getValue("screw-access-path").orElse(false) }
-			+ " screw paths; returning " + output.size() + " objects")
+			+ " lid keepaways, " + parts.count { it.getStorage().getValue("screw-access-path").orElse(false) }
+			+ " screw paths and " + parts.count { it.getStorage().getValue("full-horn-display").orElse(false) }
+			+ " full horns; returning " + output.size() + " objects")
 		return output
 	}
 
@@ -1170,6 +1274,19 @@ class myCadGen implements ICadGenerator{
 			.transformed(TransformFactory.nrToCSG(offset))
 		mount.setManipulator(manipulator)
 		return mount
+	}
+	private CSG hornTrunkCutout(def hornVitamin, TransformNR offset, Affine manipulator) {
+		CSG horn = MobileBaseCadManager.vitaminMakeCSG(csgdb, hornVitamin)
+		CSG trunked = horn.intersect(mountKeepaway)
+			.transformed(TransformFactory.nrToCSG(hornVitamin.getLocation()))
+			.transformed(TransformFactory.nrToCSG(offset))
+		trunked.setManipulator(manipulator)
+		trunked.setIsHole(true)
+		trunked.setIsWireFrame(false)
+		trunked.setManufacturing({ CSG incoming -> incoming })
+		trunked.getStorage().set("horn-trunk-cutout", true)
+		Log.debug("Horn trunk cutout: the trunked horn used to cut the mount hole is output as a hole; triangles=" + trunked.getTriCount())
+		return trunked
 	}
 	private void appendBodyWithPin(ArrayList<CSG> parts, String owner, double halfHeight, Affine manipulator) {
 		ArrayList<CSG> pins = []
@@ -1207,6 +1324,29 @@ class myCadGen implements ICadGenerator{
 		pin.setManipulator(manipulator)
 		return pin
 	}
+	private CSG detachPinSidePiece(Map bar, List<CSG> cutters) {
+		CSG piece = bar.pinBracket
+		if (piece == null) return null
+		Color color = piece.getColor()
+		def owner = piece.getStorage().getValue("servo-vitamin-owner")
+		def backend = new CSGManifold3d()
+		for (CSG cutter : cutters) {
+			Transform pose = piece.getManipulator().is(cutter.getManipulator()) ? new Transform()
+				: TransformFactory.affineToCSG(piece.getManipulator()).inverse().apply(TransformFactory.affineToCSG(cutter.getManipulator()))
+			piece = backend.difference(piece, cutter.transformed(pose))
+			if (piece == null || piece.getTriCount() == 0)
+				throw new IllegalStateException("Pin-side piece cutter subtraction returned no geometry")
+		}
+		piece.setManipulator(bar.frame)
+		piece.setColor(color)
+		piece.setIsHole(false)
+		piece.setIsWireFrame(false)
+		piece.setManufacturing({ CSG incoming -> incoming })
+		piece.getStorage().set("pin-side-bracket", true)
+		if (owner.isPresent()) piece.getStorage().set("servo-vitamin-owner", owner.get())
+		return piece
+	}
+
 	private Map footRecipe(Affine manipulator) {
 		if (![footPinLength, footPinRadius, footRadius].every { Double.isFinite(it) && it > 0 })
 			throw new IllegalArgumentException("Foot and pin dimensions must be finite and positive")
@@ -1252,7 +1392,7 @@ class myCadGen implements ICadGenerator{
 		double height = linkBarHeight(dimensions)
 		TransformNR hornPose = configuration.getShaftVitamin().getLocation().copy()
 		hornPose.setZ(halfHeight)
-		Map bar = linkBarBuilder.recipe(linkBarSize, linkBarOffsetX, height, SERVOhORNCIRCLERHeight, chamfer,
+		Map bar = linkBarBuilder.recipe(linkBarSize, linkBarThickness, linkBarOffsetX, height, SERVOhORNCIRCLERHeight, chamfer,
 			barRotation(limb, index), hornPose, limb.getDHStep(index).inverse(), limb.getListener(index),
 			Color.color(Color.PURPLE.getRed(), Color.PURPLE.getGreen(), Color.PURPLE.getBlue(), supportOpacity))
 		bar.solid.getStorage().set("servo-vitamin-owner", configuration.getElectroMechanicalVitamin().getName())
@@ -1269,7 +1409,7 @@ class myCadGen implements ICadGenerator{
 				screw.solid = model.transformed(screw.pose).setManipulator(bar.frame).setIsHole(true)
 				return screw
 			}
-			Map bracket = hornBarBrace.build(bar, holderPose, screws, Math.abs(linkBarOffsetX), linkBarSize, SERVOhORNCIRCLERHeight,
+			Map bracket = hornBarBrace.build(bar, holderPose, screws, Math.abs(linkBarOffsetX) + bracketRectangleExtension, linkBarSize, SERVOhORNCIRCLERHeight,
 				SERVOhORNCIRCLERad, SupportPinDistanceFromBottom, lidFitOutset, lidCylinderDiameterAllowance, chamfer, NumberOfFaces)
 			bracket.solid.getStorage().set("servo-vitamin-owner", configuration.getElectroMechanicalVitamin().getName())
 			bar.solid = bracket.solid
@@ -1285,9 +1425,27 @@ class myCadGen implements ICadGenerator{
 			double bottom = -halfHeight - SupportPinDistanceFromBottom - SupportPinHeight
 			Transform pinPose = TransformFactory.affineToCSG(bar.frame).inverse()
 				.apply(TransformFactory.affineToCSG(pinFrame)).apply(new Transform().movez(bottom))
+			String owner = configuration.getElectroMechanicalVitamin().getName()
+			// Register the pin-side screw vitamin; the pose is refined once the bracket placement is known;
+			Map screwConfig = Vitamins.getConfiguration(mountingScrewVitaminType, mountingScrewVitaminSize)
+			double angle = pinSideBracket.towardBarDegrees(bar, pinPose)
+			Transform initialPlacement = pinSideBracket.screwPlacementTransform(Math.abs(linkBarOffsetX) + bracketRectangleExtension,
+				servoMountingScrews.dimension(screwConfig, "headDiameter"),
+				servoMountingScrews.dimension(screwConfig, "headHeight"), angle)
+			def screwVitamin = pinSideScrew.update(configuration, VitaminFrame.previousLinkTip,
+				"pinSideScrew/" + limb.getScriptingName() + "/link-" + index + "/" + owner,
+				mountingScrewVitaminType, mountingScrewVitaminSize,
+				TransformFactory.csgToNR(new Transform().movez(bottom).apply(initialPlacement)))
+			CSG screwModel = MobileBaseCadManager.vitaminMakeCSG(csgdb, screwVitamin)
+			Map screwSpec = screwGeometryDimensions(screwVitamin, screwModel)
+			screwSpec.model = screwModel
 			Map bracket = pinSideBracket.build(bar, pinPose, SupportPinDiameter / 2, SupportPinHeight,
-				SupportPinDistanceFromBottom, lidFitOutset, Math.abs(linkBarOffsetX), linkBarSize, chamfer, NumberOfFaces)
-			bracket.solid.getStorage().set("servo-vitamin-owner", configuration.getElectroMechanicalVitamin().getName())
+				SupportPinDistanceFromBottom, lidFitOutset, Math.abs(linkBarOffsetX) + bracketRectangleExtension, linkBarSize, chamfer, NumberOfFaces,
+				screwSpec, lidCylinderDiameterAllowance, supportConeHeightRadiusRatio, supportConeProfileSteps, supportOpacity)
+			// The screw pose is registered in the previous-link frame; the pin frame is that frame moved to the pin bottom;
+			screwVitamin.setLocation(TransformFactory.csgToNR(new Transform().movez(bottom).apply(bracket.screwPlacement)))
+			// Rectangle and screw remain cutters so downstream grouping keeps the pin-side separation;
+			bar.cutouts = (bar.cutouts ?: []) + [bracket.rectangle, bracket.screwSolid]
 			bar.solid = bracket.solid
 			bar.pinBracket = bracket.bracket
 			bar.pinKeepaway = bracket.keepaway
@@ -1329,13 +1487,21 @@ class myCadGen implements ICadGenerator{
 			CSG joined = faceLoft.join(body, bar, faceLoft.slice(bar, barFace), faceLoft.slice(box, boxFace), csgdb, cutouts)
 			joined.getStorage().set("servo-body-bar-loft", true)
 			parts.set(parts.indexOf(body), joined)
+			CSG pinPiece = detachPinSidePiece(bar, cutouts)
+			if (pinPiece != null) {
+				parts.add(pinPiece)
+				Log.debug("Pin-side piece: returned separately from the main bracket; triangles=" + pinPiece.getTriCount())
+			}
 			Log.debug("Servo body loft: link=" + index + "; preceding bar=" + (index-1) + "; bar face=" + barFace.name
 				+ "; box face=" + boxFace.name + "; previous-link frame; one grouped part")
 		} catch (VirtualMachineError | ThreadDeath fatal) {
 			throw fatal
 		} catch (Throwable error) {
 			servoCutter.reportFailure("Failed body/preceding-bar loft for link " + index + "; retaining body and bar separately", error)
-			for (Map bar : bars) parts.add(bar.solid)
+			for (Map bar : bars) {
+				parts.add(bar.solid)
+				if (bar.pinBracket != null) parts.add(bar.pinBracket)
+			}
 		}
 	}
 
@@ -1352,7 +1518,10 @@ class myCadGen implements ICadGenerator{
 			}
 		}
 		if (endpoints.size() != 2) {
-			parts.addAll(endpoints.values().collect { it.solid })
+			for (Map endpoint : endpoints.values()) {
+				parts.add(endpoint.solid)
+				if (endpoint.pinBracket != null) parts.add(endpoint.pinBracket)
+			}
 			return
 		}
 		try {
@@ -1364,13 +1533,17 @@ class myCadGen implements ICadGenerator{
 			CSG joined = faceLoft.join(foot.solid, bar, faceLoft.slice(bar, barFace), faceLoft.slice(foot, pinFace), csgdb)
 			joined.getStorage().set("servo-foot-bar-loft", true)
 			parts.add(joined)
+			if (bar.pinBracket != null) parts.add(bar.pinBracket)
 			Log.debug("Servo foot loft: link=" + index + "; bar face=" + barFace.name + "; pin face=+Z; pin length=" + footPinLength
 				+ "; current-link frame; one grouped part")
 		} catch (VirtualMachineError | ThreadDeath fatal) {
 			throw fatal
 		} catch (Throwable error) {
 			servoCutter.reportFailure("Failed final bar/foot loft; retaining bar and foot separately", error)
-			parts.addAll(endpoints.values().collect { it.solid })
+			for (Map endpoint : endpoints.values()) {
+				parts.add(endpoint.solid)
+				if (endpoint.pinBracket != null) parts.add(endpoint.pinBracket)
+			}
 		}
 	}
 
@@ -1510,6 +1683,7 @@ class myCadGen implements ICadGenerator{
 			}
 		}
 		appendGeometry(back, "horn mount") { hornMount(conf.getShaftVitamin(), offset, manipulator) }
+		appendGeometry(back, "horn trunk cutout") { hornTrunkCutout(conf.getShaftVitamin(), offset, manipulator) }
 		appendBodyWithPin(back, conf.getElectroMechanicalVitamin().getName(), halfHeight, lastLinkAffine)
 		connectPreviousBar(back, d, i)
 		if (i == d.getNumberOfLinks() - 1)
