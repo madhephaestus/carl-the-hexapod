@@ -400,8 +400,8 @@ class PinSideBracket {
 		double bracketHeight = height - 2 * fitOutset
 		if (bracketHeight <= 0)
 			throw new IllegalArgumentException("Axial pin clearance leaves no bracket height")
-		CSG outer = pinGeometry.build(radius + margin, bracketHeight, chamfer, faces).movez(fitOutset).transformed(pinPose)
-		CSG rectangle = boxGeometry.build(length, width, bracketHeight, chamfer).toZMin().movez(fitOutset).movex(length / 2)
+		CSG outer = pinGeometry.build(radius + margin, bracketHeight, chamfer, faces).transformed(pinPose)
+		CSG rectangle = boxGeometry.build(length, width, bracketHeight, chamfer).toZMin().movex(length / 2)
 			.rotz(-Math.toDegrees(angle)).transformed(pinPose)
 		CSG keepaway = pinGeometry.build(radius + fitOutset, height, chamfer, faces).transformed(pinPose)
 			.setManipulator(bar.frame).setIsHole(true)
@@ -424,7 +424,7 @@ class PinSideBracket {
 		if (bar.solid.getStorage().getValue("horn-bar-brace").orElse(false)) combined.getStorage().set("horn-bar-brace", true)
 		Log.debug("Pin-side bracket: radius=" + radius + "; keepaway radius=" + (radius + fitOutset)
 			+ "; outer radius=" + (radius + margin) + "; pin height=" + height + "; bracket height=" + bracketHeight
-			+ "; axial gap each end=" + fitOutset + "; rectangle=[" + length + "," + width + "," + bracketHeight
+			+ "; outer face flush; inner axial gap=" + (2 * fitOutset) + "; rectangle=[" + length + "," + width + "," + bracketHeight
 			+ "]; toward-bar degrees=" + Math.toDegrees(angle) + "; pre-cut before bar union; triangles=" + combined.getTriCount())
 		return [solid: combined, bracket: bracket, keepaway: keepaway]
 	}
@@ -474,9 +474,13 @@ class HornBarBrace {
 		if (Math.hypot(toward.x, toward.y) == 0)
 			throw new IllegalArgumentException("Cannot orient brace toward a bar on the holder axis")
 		double angle = Math.atan2(toward.y, toward.x)
-		CSG rectangle = boxGeometry.build(length, width, height, chamfer).toZMin().movex(length / 2)
+		double axialInset = 2 * fitOutset
+		double bracketHeight = height - axialInset
+		if (bracketHeight <= 0)
+			throw new IllegalArgumentException("Axial horn clearance leaves no bracket height")
+		CSG rectangle = boxGeometry.build(length, width, bracketHeight, chamfer).toZMin().movez(axialInset).movex(length / 2)
 			.rotz(-Math.toDegrees(angle)).transformed(holderPose)
-		CSG ringBlank = collar(holderRadius + holderMargin, height, chamfer, faces).transformed(holderPose)
+		CSG ringBlank = collar(holderRadius + holderMargin, bracketHeight, chamfer, faces).movez(axialInset).transformed(holderPose)
 		List<CSG> lugs = screws.collect { screwLug(it, diameterAllowance, faces, chamfer) }
 		CSG lugHull = requireGeometry(new CSGManifold3d().hull(lugs as CSG[]), "chamfered screw lug hull")
 		List<CSG> positive = [bar.solid, rectangle, ringBlank, lugHull]
@@ -501,7 +505,8 @@ class HornBarBrace {
 		assembly.setManufacturing({ CSG incoming -> incoming })
 		assembly.getStorage().set("servo-link-bar", true)
 		assembly.getStorage().set("horn-bar-brace", true)
-		Log.debug("Horn bar bracket: rectangle=[" + length + "," + width + "," + height + "]; collar radius="
+		Log.debug("Horn bar bracket: rectangle=[" + length + "," + width + "," + bracketHeight + "]; holder height=" + height
+			+ "; outer/top flush Z=" + height + "; inner axial gap=" + axialInset + "; collar radius="
 			+ (holderRadius + holderMargin) + "; clearance radius=" + (holderRadius + fitOutset)
 			+ "; lug diameters=" + screws.collect { it.headDiameter + diameterAllowance }
 			+ "; lug/path lengths=" + screws.collect { it.boltLength + it.headHeight }
@@ -935,6 +940,11 @@ class OrdinalFaceLoft {
 }
 
 class myCadGen implements ICadGenerator{
+	String linkServoVitaminType = "hobbyServo"
+	String linkServoVitaminSize = "mg92b"
+	String linkShaftVitaminType = "hobbyServoHorn"
+	String linkShaftVitaminSize = "standardMicro2"
+
 
 	final ServoInsertionCutter servoCutter = new ServoInsertionCutter()
 	final ServoMountingScrews servoMountingScrews = new ServoMountingScrews()
@@ -1414,8 +1424,48 @@ class myCadGen implements ICadGenerator{
 		return pairs
 	}
 
+	private void configureLimbVitamins(DHParameterKinematics limb) {
+		for (int index = 0; index < limb.getNumberOfLinks(); index++) {
+			def configuration = limb.getLinkConfiguration(index)
+			boolean wasPaused = configuration.isPauseEvents()
+			configuration.setPauseEvents(true)
+			try {
+				boolean changed = false
+				def targets = [
+					[name: "electroMechanical", vitamin: configuration.getElectroMechanicalVitamin(),
+					 type: linkServoVitaminType, size: linkServoVitaminSize, frame: VitaminFrame.previousLinkTip],
+					[name: "shaft", vitamin: configuration.getShaftVitamin(),
+					 type: linkShaftVitaminType, size: linkShaftVitaminSize, frame: VitaminFrame.LinkOrigin]]
+				for (def target : targets) {
+					VitaminLocation vitamin = target.vitamin
+					if (vitamin == null) {
+						vitamin = new VitaminLocation(false, target.name, target.type, target.size, new TransformNR())
+						vitamin.setFrame(target.frame)
+						configuration.addVitamin(vitamin)
+						changed = true
+					} else {
+						if (vitamin.getType() != target.type) { vitamin.setType(target.type); changed = true }
+						if (vitamin.getSize() != target.size) { vitamin.setSize(target.size); changed = true }
+						if (vitamin.isScript()) { vitamin.setScript(false); changed = true }
+					}
+				}
+				if (changed)
+					Log.debug("Link vitamin selection: limb=" + limb.getScriptingName() + "; link=" + index
+						+ "; electroMechanical=" + linkServoVitaminType + "/" + linkServoVitaminSize
+						+ "; shaft=" + linkShaftVitaminType + "/" + linkShaftVitaminSize)
+			} catch (VirtualMachineError | ThreadDeath fatal) {
+				throw fatal
+			} catch (Throwable error) {
+				servoCutter.reportFailure("Failed to configure vitamins for link " + index, error)
+			} finally {
+				configuration.setPauseEvents(wasPaused)
+			}
+		}
+	}
+
 	@Override
 	public ArrayList<CSG> generateCad(DHParameterKinematics d, int i) {
+		configureLimbVitamins(d)
 		def conf = d.getLinkConfiguration(i)
 		double servoRotation = i == 1 ? 180 : 90
 		def servo = Vitamins.getConfiguration(conf.getElectroMechanicalType(), conf.getElectroMechanicalSize())
@@ -1468,6 +1518,7 @@ class myCadGen implements ICadGenerator{
 
 	@Override
 	public ArrayList<CSG> generateBody(MobileBase b) {
+		for (DHParameterKinematics limb : b.getAllDHChains()) configureLimbVitamins(limb)
 		ArrayList<CSG> back =[]
 		back.addAll(placedVitamins(b.getVitamins(),b.getRootListener(),new TransformNR(),false));
 		for(CSG c:back) {
