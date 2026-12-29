@@ -324,7 +324,7 @@ class HornHolderBar {
 			throw new IllegalArgumentException("Invalid horn-holder bar offset or height")
 		if (holderFrame == null)
 			throw new IllegalArgumentException("Link bar requires the horn-holder manipulator")
-		CSG source = boxGeometry.build(side, side, height, chamfer).toZMax().movez(holderTop)
+		CSG source = boxGeometry.build(3, side, height, chamfer).toZMax().movez(holderTop)
 		// Keep the original ordinal axes separate from the final placement;
 		Transform pose = TransformFactory.nrToCSG(inverseDh).apply(TransformFactory.nrToCSG(hornPose))
 			.apply(new Transform().rotZ(-Math.toDegrees(thetaRadians))).apply(new Transform().movex(offsetX))
@@ -965,7 +965,7 @@ class myCadGen implements ICadGenerator{
 	double footPinRadius = 5
 	double footRadius = 7.5
 	double linkBarSize = 10
-	double linkBarOffsetX = 23
+	double linkBarOffsetX = 19
 	double lastLinkBarRotationDegrees = 35
 	double lidFitOutset = 0.1
 	double supportConeHeightRadiusRatio = 1.0
@@ -1356,8 +1356,7 @@ class myCadGen implements ICadGenerator{
 			Map bar = endpoints.bar
 			Map foot = endpoints.foot
 			Affine frame = foot.frame
-			// The final link's frame origin is the located foot tip;
-			Map barFace = faceLoft.facing(bar, new Vector3d(0,0,0), frame)
+			Map barFace = faceLoft.ordinal(bar, "+X", frame)
 			Map pinFace = faceLoft.ordinal(foot, "+Z", frame)
 			CSG joined = faceLoft.join(foot.solid, bar, faceLoft.slice(bar, barFace), faceLoft.slice(foot, pinFace), csgdb)
 			joined.getStorage().set("servo-foot-bar-loft", true)
