@@ -42,7 +42,7 @@ public class scriptJavaIKModel implements DhInverseSolver {
 		double a1 = Math.atan2(y , x);
 		double a1d = Math.toDegrees(a1);
 		
-		jointSpaceVector[0]=a1d;
+		jointSpaceVector[0]=a1d-Math.toDegrees(chain.getLinks().get(0).getTheta());
 		
 		return jointSpaceVector;
 	}
@@ -188,7 +188,7 @@ public class scriptJavaIKModel implements DhInverseSolver {
 		 .setColor(javafx.scene.paint.Color.GRAY)
 		 BowlerStudioController.addCsg(shoulderVector)
 		 */
-		inv[0]=a1d
+		inv[0]=a1d-Math.toDegrees(links.get(0).getTheta())
 		if(Math.toDegrees(links.get(2).getTheta())<0){
 			inv[1]=wristAngleDeg+shoulderTiltAngle-Math.toDegrees(links.get(1).getTheta())
 			inv[2]=elbowTiltAngle-180-Math.toDegrees(links.get(2).getTheta())
