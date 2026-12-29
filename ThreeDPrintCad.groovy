@@ -901,8 +901,21 @@ class ServoBodyPinGroup {
 	}
 }
 
+class CsgPropertyCarry {
+	static CSG inherit(CSG shape, CSG original) {
+		shape.getStorage().syncProperties(original.getStorage())
+		if (original.hasManipulator()) shape.setManipulator(original.getManipulator())
+		shape.setColor(original.getColor())
+		shape.setIsHole(original.isHole())
+		shape.setIsWireFrame(original.isWireFrame())
+		if (original.hasManufacturing()) shape.setManufacturing(original.getManufacturing())
+		return shape
+	}
+}
+
 class OrdinalFaceLoft {
 	final ServoLidChamfer contourTools = new ServoLidChamfer()
+	final SliceProfileExtrusion profileExtrusion = new SliceProfileExtrusion()
 	final List<Map> axes = [
 		[name: "+X", axis: 0, sign: 1, u: [0d,1d,0d], v: [0d,0d,1d]],
 		[name: "-X", axis: 0, sign: -1, u: [0d,1d,0d], v: [0d,0d,-1d]],
@@ -971,19 +984,58 @@ class OrdinalFaceLoft {
 			u.z,v.z,n.z,point.z, 0d,0d,0d,1d] as double[]))
 	}
 
-	Polygon slice(Map located, Map face) {
-		double inset = Math.min(Plane.getEPSILON(), face.thickness / 2)
-		if (!Double.isFinite(inset) || inset <= 0)
-			throw new IllegalArgumentException("Invalid loft face thickness")
+	double sliceInset(Map face, double depth) {
+		if (!Double.isFinite(face.thickness) || face.thickness <= 0d)
+			throw new IllegalArgumentException("Invalid loft face thickness: " + face.thickness)
+		if (!Double.isFinite(depth) || depth < 0d || depth >= face.thickness)
+			throw new IllegalArgumentException("Loft slice depth must be in [0, face thickness): " + depth)
+		return Math.max(Math.min(Plane.getEPSILON(), face.thickness / 2), depth)
+	}
+
+	// Face-local contour at `inset` inside the exterior; plane() maps local +Z to the face normal;
+	Polygon localSlice(Map located, Map face, double inset) {
 		Vector3d samplePoint = face.point.minus(face.normal.times(inset))
 		def profiles = new CSGManifold3d().sliceAtZero(located.source, plane(face, samplePoint), 0d)
 		if (profiles == null || profiles.size() != 1)
 			throw new IllegalArgumentException("Expected one contour on ordinal face " + face.name + "; got " + (profiles == null ? "null" : profiles.size()))
-		Polygon profile = Polygon.fromPoints(contourTools.outline(profiles[0]))
-		// Sample inside the original face, then return the section to its actual surface;
-		Polygon placed = profile.transformed(face.pose.copy().apply(plane(face, face.point)))
-		Log.debug("Ordinal loft slice: face=" + face.name + "; vertices=" + placed.getPoints().size() + "; normal=" + face.placedNormal)
-		return placed
+		return Polygon.fromPoints(contourTools.outline(profiles[0]))
+	}
+
+	Polygon slice(Map located, Map face) {
+		return slice(located, face, 0d)
+	}
+
+	// `depth` 0 returns the exterior section placed on the face; deeper slices sit at their depth;
+	Polygon slice(Map located, Map face, double depth) {
+		double inset = sliceInset(face, depth)
+		Vector3d anchor = depth > 0d ? face.point.minus(face.normal.times(depth)) : face.point
+		return localSlice(located, face, inset).transformed(face.pose.copy().apply(plane(face, anchor)))
+	}
+
+	// Cut `chamfer` off the face, store the trimmed shape back and return the slice at that depth for the loft;
+	Polygon prepare(Map located, Map face, double chamfer) {
+		if (!Double.isFinite(chamfer) || chamfer < 0d)
+			throw new IllegalArgumentException("Loft chamfer must be finite and nonnegative: " + chamfer)
+		if (chamfer == 0d) {
+			Polygon profile = slice(located, face, 0d)
+			Log.debug("Ordinal loft slice: face=" + face.name + "; chamfer=0; vertices=" + profile.getPoints().size() + "; normal=" + face.placedNormal)
+			return profile
+		}
+		double inset = sliceInset(face, chamfer)
+		Polygon contour = localSlice(located, face, inset)
+		Transform cutPlane = plane(face, face.point.minus(face.normal.times(chamfer)))
+		// Extrude the slice back out along the face normal to cut the exterior cap;
+		CSG cutter = profileExtrusion.build([contour], chamfer, new CSGManifold3d()).transformed(cutPlane)
+		CSG trimmedSource = new CSGManifold3d().difference(located.source, cutter)
+		located.source = CsgPropertyCarry.inherit(trimmedSource, located.source)
+		if (located.containsKey("solid")) {
+			CSG solid = located.solid
+			located.solid = CsgPropertyCarry.inherit(new CSGManifold3d().difference(solid, cutter.transformed(located.pose)), solid)
+		}
+		Polygon profile = contour.transformed(face.pose.copy().apply(cutPlane))
+		Log.debug("Ordinal loft slice: face=" + face.name + "; chamfer=" + chamfer + "; vertices=" + profile.getPoints().size()
+			+ "; normal=" + face.placedNormal + "; trimmed triangles=" + located.source.getTriCount())
+		return profile
 	}
 
 	CSG loft(Polygon first, Polygon second) {
@@ -1333,9 +1385,10 @@ class myCadGen implements ICadGenerator{
 		for (CSG cutter : cutters) {
 			Transform pose = piece.getManipulator().is(cutter.getManipulator()) ? new Transform()
 				: TransformFactory.affineToCSG(piece.getManipulator()).inverse().apply(TransformFactory.affineToCSG(cutter.getManipulator()))
-			piece = backend.difference(piece, cutter.transformed(pose))
-			if (piece == null || piece.getTriCount() == 0)
+			CSG next = backend.difference(piece, cutter.transformed(pose))
+			if (next == null || next.getTriCount() == 0)
 				throw new IllegalStateException("Pin-side piece cutter subtraction returned no geometry")
+			piece = CsgPropertyCarry.inherit(next, piece)
 		}
 		piece.setManipulator(bar.frame)
 		piece.setColor(color)
@@ -1484,7 +1537,9 @@ class myCadGen implements ICadGenerator{
 			Map barFace = faceLoft.facing(bar, faceLoft.center(box, frame), frame)
 			Map boxFace = faceLoft.facing(box, faceLoft.center(bar, frame), frame)
 			def cutouts = assemblyCutters(parts, owner)
-			CSG joined = faceLoft.join(body, bar, faceLoft.slice(bar, barFace), faceLoft.slice(box, boxFace), csgdb, cutouts)
+			Polygon barProfile = faceLoft.prepare(bar, barFace, chamfer)
+			Polygon boxProfile = faceLoft.prepare(box, boxFace, chamfer)
+			CSG joined = faceLoft.join(box.solid, bar, barProfile, boxProfile, csgdb, cutouts)
 			joined.getStorage().set("servo-body-bar-loft", true)
 			parts.set(parts.indexOf(body), joined)
 			CSG pinPiece = detachPinSidePiece(bar, cutouts)
@@ -1530,7 +1585,9 @@ class myCadGen implements ICadGenerator{
 			Affine frame = foot.frame
 			Map barFace = faceLoft.ordinal(bar, "+X", frame)
 			Map pinFace = faceLoft.ordinal(foot, "+Z", frame)
-			CSG joined = faceLoft.join(foot.solid, bar, faceLoft.slice(bar, barFace), faceLoft.slice(foot, pinFace), csgdb)
+			Polygon barProfile = faceLoft.prepare(bar, barFace, chamfer)
+			Polygon pinProfile = faceLoft.prepare(foot, pinFace, chamfer)
+			CSG joined = faceLoft.join(foot.solid, bar, barProfile, pinProfile, csgdb)
 			joined.getStorage().set("servo-foot-bar-loft", true)
 			parts.add(joined)
 			if (bar.pinBracket != null) parts.add(bar.pinBracket)
