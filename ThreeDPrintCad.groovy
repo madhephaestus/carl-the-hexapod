@@ -4,6 +4,7 @@ import com.neuronrobotics.bowlerstudio.physics.TransformFactory
 import com.neuronrobotics.bowlerstudio.vitamins.Vitamins
 import com.neuronrobotics.sdk.addons.kinematics.DHLink
 import com.neuronrobotics.sdk.addons.kinematics.DHParameterKinematics
+import com.neuronrobotics.sdk.addons.kinematics.VitaminFrame
 import com.neuronrobotics.sdk.addons.kinematics.VitaminLocation
 import com.neuronrobotics.sdk.addons.kinematics.MobileBase
 import com.neuronrobotics.sdk.addons.kinematics.math.TransformNR
@@ -21,6 +22,7 @@ import com.neuronrobotics.manifold3d.CSGManifold3d
 import com.neuronrobotics.sdk.common.Log
 import javafx.scene.transform.Affine
 import javafx.scene.paint.Color
+import javax.vecmath.Matrix4d
 
 
 class SliceProfileExtrusion {
@@ -141,7 +143,43 @@ class ServoInsertionCutter {
 
 }
 
+class NamedVitaminPair {
+	List<VitaminLocation> update(def holder, VitaminFrame frame, String screwType, String screwSize,
+			String prefix, List<Map> targets) {
+		if (targets.size() != 2 || targets.collect { it.name }.toSet().size() != 2
+				|| !targets.every { it.name.startsWith(prefix) })
+			throw new IllegalArgumentException("Vitamin pair requires two distinct owned names")
+		List<VitaminLocation> result = []
+		boolean wasPaused = holder.isPauseEvents()
+		holder.setPauseEvents(true)
+		try {
+			for (def target : targets) {
+				VitaminLocation screw = holder.getVitamins().find { it.getName() == target.name }
+				if (screw == null) {
+					screw = new VitaminLocation(false, target.name, screwType, screwSize, target.pose)
+					screw.setFrame(frame)
+					holder.addVitamin(screw)
+				} else {
+					if (screw.getType() != screwType) screw.setType(screwType)
+					if (screw.getSize() != screwSize) screw.setSize(screwSize)
+					if (screw.isScript()) screw.setScript(false)
+					if (screw.getFrame() != frame) screw.setFrame(frame)
+					if (screw.getLocation().getXml() != target.pose.getXml()) screw.setLocation(target.pose)
+				}
+				result.add(screw)
+			}
+			// Remove this pair's previous index-based names after limb reordering;
+			for (def stale : holder.getVitamins().findAll { existing -> existing.getName().startsWith(prefix) && !targets.any { target -> target.name == existing.getName() } })
+				holder.removeVitamin(stale)
+		} finally {
+			holder.setPauseEvents(wasPaused)
+		}
+		return result
+	}
+}
+
 class ServoMountingScrews {
+	final NamedVitaminPair vitaminPair = new NamedVitaminPair()
 	double dimension(Map configuration, String name) {
 		if (!(configuration[name] instanceof Number))
 			throw new IllegalArgumentException("Missing numeric vitamin configuration: " + name)
@@ -172,33 +210,50 @@ class ServoMountingScrews {
 			Transform pose = TransformFactory.nrToCSG(servo.getLocation()).apply(local)
 			[name: name, pose: TransformFactory.csgToNR(pose)]
 		}
-		List<VitaminLocation> result = []
-		boolean wasPaused = holder.isPauseEvents()
-		holder.setPauseEvents(true)
-		try {
-			for (def target : desired) {
-				VitaminLocation screw = holder.getVitamins().find { it.getName() == target.name }
-				if (screw == null) {
-					screw = new VitaminLocation(false, target.name, screwType, screwSize, target.pose)
-					screw.setFrame(servo.getFrame())
-					holder.addVitamin(screw)
-				} else {
-					if (screw.getType() != screwType) screw.setType(screwType)
-					if (screw.getSize() != screwSize) screw.setSize(screwSize)
-					if (screw.isScript()) screw.setScript(false)
-					if (screw.getFrame() != servo.getFrame()) screw.setFrame(servo.getFrame())
-					if (screw.getLocation().getXml() != target.pose.getXml()) screw.setLocation(target.pose)
-				}
-				result.add(screw)
-			}
-			// Remove this pair's previous index-based names after limb reordering;
-			for (def stale : holder.getVitamins().findAll { it.getName().startsWith(prefix) && !desired.any { target -> target.name == it.getName() } })
-				holder.removeVitamin(stale)
-		} finally {
-			holder.setPauseEvents(wasPaused)
-		}
+		List<VitaminLocation> result = vitaminPair.update(holder, servo.getFrame(), screwType, screwSize, prefix, desired)
 		Log.debug("Servo mounting screws: " + result.collect { it.getName() } + "; " + screwType + " " + screwSize
 			+ "; head face X=" + (flangeEdge + headFaceOffset) + "; Y=+/-" + halfSpacing + "; Z=" + z)
+		return result
+	}
+}
+
+class HornHolderScrews {
+	final ServoMountingScrews dimensions
+	final NamedVitaminPair vitaminPair = new NamedVitaminPair()
+
+	HornHolderScrews(ServoMountingScrews dimensions) {
+		this.dimensions = dimensions
+	}
+
+	List<VitaminLocation> update(def holder, VitaminLocation horn, String limbName, int limbIndex, int linkNumber,
+			String screwType, String screwSize, Map screwDimensions, double holderRadius, double holderHeight,
+			double tipInset, double angleDegrees, Vector3d towardBar, TransformNR hornPose = horn.getLocation()) {
+		if (limbIndex < 0 || linkNumber < 0)
+			throw new IllegalArgumentException("Horn screw naming requires limb and link indices")
+		if (![holderRadius, holderHeight, tipInset, angleDegrees, towardBar.x, towardBar.y, towardBar.z].every { Double.isFinite(it) }
+				|| holderRadius <= 0 || holderHeight <= 0 || tipInset < 0 || tipInset >= holderRadius || Math.abs(angleDegrees) >= 90)
+			throw new IllegalArgumentException("Invalid horn mounting screw dimensions or angle")
+		if (Math.hypot(towardBar.x, towardBar.y) == 0)
+			throw new IllegalArgumentException("Cannot aim horn screws when the bar is on the horn axis")
+		double boltLength = dimensions.dimension(screwDimensions, "boltLength")
+		double tipRadius = holderRadius - tipInset
+		double centerZ = holderHeight / 2
+		double azimuth = Math.atan2(towardBar.y, towardBar.x)
+		String prefix = "hornMount/" + limbName + "/link-" + linkNumber + "/" + horn.getName() + "/"
+		def desired = [-1, 1].collect { side ->
+			double angle = azimuth + side * Math.toRadians(angleDegrees)
+			// Screw tip is at local -boltLength; position it tipInset inside the cylindrical rim;
+			Transform local = new Transform().rotY(-90).move(tipRadius + boltLength, 0, centerZ)
+				.rotz(-Math.toDegrees(angle))
+			Transform pose = TransformFactory.nrToCSG(hornPose).apply(local)
+			[name: prefix + "limb-" + limbIndex + (side < 0 ? "/minusAngle" : "/plusAngle"),
+			 pose: TransformFactory.csgToNR(pose)]
+		}
+		// The holder applies the horn pose and inverse DH step in the current-link frame;
+		def result = vitaminPair.update(holder, VitaminFrame.LinkOrigin, screwType, screwSize, prefix, desired)
+		Log.debug("Horn mounting screws: " + result.collect { it.getName() } + "; " + screwType + " " + screwSize
+			+ "; toward-bar degrees=" + Math.toDegrees(azimuth) + "; spread=+/-" + angleDegrees
+			+ "; tip inset=" + tipInset + "; tip radius=" + tipRadius + "; holder-local Z=" + centerZ)
 		return result
 	}
 }
@@ -208,15 +263,22 @@ class ServoLidFit {
 
 	CSG build(CSG uncutLid, double outset,
 			Closure slice = { solid, plane, offset, backend -> backend.sliceAtZero(solid, plane, offset) }) {
+		return build(uncutLid, outset, uncutLid.getMaxX() - uncutLid.getMinX(), slice)
+	}
+
+	CSG build(CSG uncutLid, double outset, double depth,
+			Closure slice = { solid, plane, offset, backend -> backend.sliceAtZero(solid, plane, offset) }) {
 		if (!Double.isFinite(outset) || outset < 0)
 			throw new IllegalArgumentException("Lid fit outset must be finite and nonnegative")
 		double bottom = uncutLid.getMinX()
 		double top = uncutLid.getMaxX()
-		double depth = top - bottom
+		double sourceDepth = top - bottom
+		if (!Double.isFinite(sourceDepth) || sourceDepth <= 0)
+			throw new IllegalArgumentException("Lid slice source requires a finite positive depth")
 		if (!Double.isFinite(depth) || depth <= 0)
 			throw new IllegalArgumentException("Lid fit requires a finite positive depth")
 		// Sample inside the cap by the kernel's plane tolerance; re-anchor the profile at the exact bottom;
-		double sampleX = bottom + Math.min(Plane.getEPSILON(), depth / 2)
+		double sampleX = bottom + Math.min(Plane.getEPSILON(), sourceDepth / 2)
 		if (!(sampleX > bottom && sampleX < top))
 			throw new IllegalArgumentException("No representable interior plane for lid fit slice")
 		Transform plane = new Transform().rotY(-90).movex(bottom)
@@ -256,25 +318,126 @@ class ChamferedBoxGeometry {
 class HornHolderBar {
 	final ChamferedBoxGeometry boxGeometry = new ChamferedBoxGeometry()
 
-	CSG build(double side, double offsetX, double height, double holderTop, double chamfer, double thetaRadians,
+	Map recipe(double side, double offsetX, double height, double holderTop, double chamfer, double thetaRadians,
 			TransformNR hornPose, TransformNR inverseDh, Affine holderFrame, Color color) {
 		if (!Double.isFinite(offsetX) || !Double.isFinite(height) || height <= 0 || !Double.isFinite(holderTop) || !Double.isFinite(thetaRadians))
 			throw new IllegalArgumentException("Invalid horn-holder bar offset or height")
 		if (holderFrame == null)
 			throw new IllegalArgumentException("Link bar requires the horn-holder manipulator")
-		// CSG positive Z rotation has the opposite sign to DH theta;
-		CSG bar = boxGeometry.build(side, side, height, chamfer)
-			.toZMax().movez(holderTop).movex(offsetX)
-			.rotz(-Math.toDegrees(thetaRadians))
-			.transformed(TransformFactory.nrToCSG(hornPose))
-			.transformed(TransformFactory.nrToCSG(inverseDh))
+		CSG source = boxGeometry.build(side, side, height, chamfer).toZMax().movez(holderTop)
+		// Keep the original ordinal axes separate from the final placement;
+		Transform pose = TransformFactory.nrToCSG(inverseDh).apply(TransformFactory.nrToCSG(hornPose))
+			.apply(new Transform().rotZ(-Math.toDegrees(thetaRadians))).apply(new Transform().movex(offsetX))
+		CSG bar = source.transformed(pose)
 		bar.setManipulator(holderFrame)
 		bar.setColor(color)
 		bar.setIsHole(false)
 		bar.setIsWireFrame(false)
 		bar.setManufacturing({ CSG incoming -> incoming })
 		bar.getStorage().set("servo-link-bar", true)
-		return bar
+		return [source: source, pose: pose, frame: holderFrame, solid: bar]
+	}
+
+	CSG build(double side, double offsetX, double height, double holderTop, double chamfer, double thetaRadians,
+			TransformNR hornPose, TransformNR inverseDh, Affine holderFrame, Color color) {
+		return recipe(side, offsetX, height, holderTop, chamfer, thetaRadians, hornPose, inverseDh, holderFrame, color).solid
+	}
+}
+
+class ScrewAccessPath {
+	void validate(Map screw, int faces) {
+		for (String key : ["headDiameter", "headHeight", "boltLength"])
+			if (!(screw[key] instanceof Number) || !Double.isFinite(screw[key].doubleValue()) || screw[key] <= 0)
+				throw new IllegalArgumentException("Invalid screw path dimension: " + key)
+		if (faces < 3) throw new IllegalArgumentException("Screw path requires at least three sides")
+	}
+
+	CSG build(Map screw, int faces) {
+		validate(screw, faces)
+		double length = screw.boltLength + screw.headHeight
+		CSG path = new Cylinder(screw.headDiameter / 2, screw.headDiameter / 2, length, faces).toCSG()
+			.toZMin().movez(screw.headHeight)
+		path.setIsHole(true)
+		path.getStorage().set("screw-access-path", true)
+		return path
+	}
+}
+
+class HornBarBrace {
+	final ChamferedBoxGeometry boxGeometry = new ChamferedBoxGeometry()
+	final ScrewAccessPath accessPaths = new ScrewAccessPath()
+
+	CSG requireGeometry(CSG shape, String stage) {
+		if (shape == null || shape.getTriCount() == 0)
+			throw new IllegalStateException("Horn bar bracket " + stage + " returned no geometry")
+		return shape
+	}
+
+	CSG screwLug(Map screw, double allowance, int faces) {
+		accessPaths.validate(screw, faces)
+		if (!Double.isFinite(allowance) || allowance < 0)
+			throw new IllegalArgumentException("Invalid screw lug diameter allowance")
+		double radius = (screw.headDiameter + allowance) / 2
+		return requireGeometry(new Cylinder(radius, radius, screw.boltLength + screw.headHeight, faces).toCSG()
+			.toZMax().movez(screw.headHeight).transformed(screw.pose), "screw lug")
+	}
+
+	CSG collar(double radius, double height, double chamfer, int faces) {
+		if (![radius, height].every { Double.isFinite(it) && it > 0 }
+				|| !Double.isFinite(chamfer) || chamfer < 0 || chamfer >= radius || 2 * chamfer >= height || faces < 3)
+			throw new IllegalArgumentException("Invalid chamfered horn collar dimensions")
+		if (chamfer == 0) return new Cylinder(radius, radius, height, faces).toCSG().toZMin()
+		return requireGeometry(new CSGManifold3d().hull(
+			new Cylinder(radius - chamfer, radius - chamfer, height, faces).toCSG().toZMin(),
+			new Cylinder(radius, radius, height - 2 * chamfer, faces).toCSG().toZMin().movez(chamfer)), "collar")
+	}
+
+	Map build(Map bar, Transform holderPose, List screws, double length, double width, double height,
+			double holderRadius, double holderMargin, double fitOutset, double diameterAllowance, double chamfer, int faces) {
+		if (screws.size() != 2 || bar.frame == null)
+			throw new IllegalArgumentException("Horn bracket requires two screws and a bar frame")
+		if (![length, width, height, holderRadius].every { Double.isFinite(it) && it > 0 }
+				|| ![holderMargin, fitOutset].every { Double.isFinite(it) && it >= 0 })
+			throw new IllegalArgumentException("Invalid horn bracket dimensions")
+		CSG source = bar.source
+		Vector3d center = new Vector3d((source.getMinX()+source.getMaxX())/2,
+			(source.getMinY()+source.getMaxY())/2, (source.getMinZ()+source.getMaxZ())/2)
+		Vector3d toward = holderPose.inverse().apply(bar.pose).transform(center)
+		if (Math.hypot(toward.x, toward.y) == 0)
+			throw new IllegalArgumentException("Cannot orient brace toward a bar on the holder axis")
+		double angle = Math.atan2(toward.y, toward.x)
+		CSG rectangle = boxGeometry.build(length, width, height, chamfer).toZMin().movex(length / 2)
+			.rotz(-Math.toDegrees(angle)).transformed(holderPose)
+		CSG ringBlank = collar(holderRadius + holderMargin, height, chamfer, faces).transformed(holderPose)
+		List<CSG> positive = [bar.solid, rectangle, ringBlank]
+		for (def screw : screws) positive.add(screwLug(screw, diameterAllowance, faces))
+		CSG clearance = new Cylinder(holderRadius + fitOutset, holderRadius + fitOutset, height, faces).toCSG()
+			.toZMin().transformed(holderPose).setManipulator(bar.frame).setIsHole(true)
+		clearance.getStorage().set("horn-holder-clearance", true)
+		List<CSG> cutouts = [clearance]
+		for (def screw : screws) {
+			cutouts.add(screw.solid)
+			CSG path = accessPaths.build(screw, faces).transformed(screw.pose).setManipulator(bar.frame).setIsHole(true)
+			path.getStorage().set("screw-access-path", true)
+			cutouts.add(path)
+		}
+		def backend = new CSGManifold3d()
+		CSG assembly = requireGeometry(backend.batchUnion(positive as CSG[]), "positive union")
+		for (CSG cutter : cutouts)
+			assembly = requireGeometry(backend.difference(assembly, cutter), "clearance subtraction")
+		assembly.setColor(bar.solid.getColor())
+		assembly.setManipulator(bar.frame)
+		assembly.setIsHole(false)
+		assembly.setIsWireFrame(false)
+		assembly.setManufacturing({ CSG incoming -> incoming })
+		assembly.getStorage().set("servo-link-bar", true)
+		assembly.getStorage().set("horn-bar-brace", true)
+		Log.debug("Horn bar bracket: rectangle=[" + length + "," + width + "," + height + "]; collar radius="
+			+ (holderRadius + holderMargin) + "; clearance radius=" + (holderRadius + fitOutset)
+			+ "; lug diameters=" + screws.collect { it.headDiameter + diameterAllowance }
+			+ "; lug/path lengths=" + screws.collect { it.boltLength + it.headHeight }
+			+ "; screw paths=2; toward-bar degrees=" + Math.toDegrees(angle) + "; triangles=" + assembly.getTriCount())
+		return [solid: assembly, cutouts: cutouts]
 	}
 }
 
@@ -482,7 +645,7 @@ class ServoLid {
 		return shape
 	}
 
-	List<CSG> build(CSG servo, CSG extrusion, double length, List screws, double diameterAllowance, int faces, double fitOutset, double supportConeHeightRadiusRatio = 1, int supportConeProfileSteps = 16, double chamfer = 0, List<CSG> supportBlocks = [], double supportOpacity = 1) {
+	List<CSG> build(CSG servo, CSG extrusion, double length, List screws, double diameterAllowance, int faces, double fitOutset, double supportConeHeightRadiusRatio = 1, int supportConeProfileSteps = 16, double chamfer = 0, List<CSG> supportBlocks = [], double supportOpacity = 1, Closure depthForFit = { blank -> blank.getMaxX() - blank.getMinX() }) {
 		if (screws.size() != 2)
 			throw new IllegalArgumentException("Servo lid requires exactly two registered mounting screws")
 		if (!Double.isFinite(length) || length <= 0 || !Double.isFinite(diameterAllowance) || diameterAllowance <= 0 || faces < 3)
@@ -506,7 +669,7 @@ class ServoLid {
 				+ "; aligned extrusion bottom X=" + alignedExtrusionHull.getMinX())
 			CSG fitBlank = requireGeometry(backend.union(bridge, alignedExtrusionHull), "fit blank union")
 			Log.debug("Servo lid fit blank: cylinder hull union extrusion hull; triangles=" + fitBlank.getTriCount())
-			fitParts.add(fitBuilder.build(fitBlank, fitOutset))
+			fitParts.add(fitBuilder.build(fitBlank, fitOutset, depthForFit(fitBlank)))
 		} catch (VirtualMachineError | ThreadDeath fatal) {
 			throw fatal
 		} catch (Throwable error) {
@@ -550,11 +713,11 @@ class ServoBodyPinGroup {
 		return part.transformed(pose)
 	}
 
-	CSG build(CSG body, CSG pin, def db, List<CSG> keepaways = [],
+	CSG build(CSG body, CSG pin, def db, List<CSG> cutouts = [],
 			Closure combine = { a, b -> new CSGManifold3d().union(a, b) }) {
 		CSG grouped = combine(body, inBodyFrame(body, pin))
-		for (CSG keepaway : keepaways)
-			grouped = new CSGManifold3d().difference(grouped, inBodyFrame(body, keepaway))
+		for (CSG cutter : cutouts)
+			grouped = new CSGManifold3d().difference(grouped, inBodyFrame(body, cutter))
 		if (grouped == null || grouped.getTriCount() == 0)
 			throw new IllegalStateException("Body and support pin union returned no geometry")
 		grouped.syncProperties(db, body)
@@ -569,15 +732,152 @@ class ServoBodyPinGroup {
 	}
 }
 
+class OrdinalFaceLoft {
+	final ServoLidChamfer contourTools = new ServoLidChamfer()
+	final List<Map> axes = [
+		[name: "+X", axis: 0, sign: 1, u: [0d,1d,0d], v: [0d,0d,1d]],
+		[name: "-X", axis: 0, sign: -1, u: [0d,1d,0d], v: [0d,0d,-1d]],
+		[name: "+Y", axis: 1, sign: 1, u: [0d,0d,1d], v: [1d,0d,0d]],
+		[name: "-Y", axis: 1, sign: -1, u: [0d,0d,1d], v: [-1d,0d,0d]],
+		[name: "+Z", axis: 2, sign: 1, u: [1d,0d,0d], v: [0d,1d,0d]],
+		[name: "-Z", axis: 2, sign: -1, u: [1d,0d,0d], v: [0d,-1d,0d]]]
+
+	Transform inFrame(Map located, Affine destination) {
+		if (located.frame == null || destination == null)
+			throw new IllegalArgumentException("Loft endpoints require explicit manipulators")
+		if (located.frame.is(destination)) return located.pose.copy()
+		return TransformFactory.affineToCSG(destination).inverse()
+			.apply(TransformFactory.affineToCSG(located.frame)).apply(located.pose)
+	}
+
+	Vector3d center(Map located, Affine destination) {
+		CSG shape = located.source
+		return inFrame(located, destination).transform(new Vector3d(
+			(shape.getMinX()+shape.getMaxX())/2, (shape.getMinY()+shape.getMaxY())/2, (shape.getMinZ()+shape.getMaxZ())/2))
+	}
+
+	Map ordinal(Map located, String name, Affine destination) {
+		def axis = axes.find { it.name == name }
+		if (axis == null) throw new IllegalArgumentException("Unknown face ordinal: " + name)
+		CSG shape = located.source
+		def low = [shape.getMinX(), shape.getMinY(), shape.getMinZ()]
+		def high = [shape.getMaxX(), shape.getMaxY(), shape.getMaxZ()]
+		def midpoint = (0..2).collect { (low[it] + high[it]) / 2 }
+		midpoint[axis.axis] = axis.sign > 0 ? high[axis.axis] : low[axis.axis]
+		Vector3d point = new Vector3d(midpoint[0], midpoint[1], midpoint[2])
+		Vector3d u = new Vector3d(axis.u[0],axis.u[1],axis.u[2])
+		Vector3d v = new Vector3d(axis.v[0],axis.v[1],axis.v[2])
+		Vector3d normal = u.cross(v)
+		Transform pose = inFrame(located, destination)
+		Vector3d placedPoint = pose.transform(point.clone())
+		Vector3d placedU = pose.transform(point.plus(u)).minus(placedPoint)
+		Vector3d placedV = pose.transform(point.plus(v)).minus(placedPoint)
+		return [name: name, point: point, u: u, v: v, normal: normal, pose: pose,
+			placedPoint: placedPoint, placedNormal: placedU.cross(placedV).normalized(),
+			thickness: high[axis.axis] - low[axis.axis]]
+	}
+
+	Map facing(Map located, Vector3d target, Affine destination) {
+		if (![target.x, target.y, target.z].every { Double.isFinite(it) })
+			throw new IllegalArgumentException("Loft target must be finite")
+		def scored = axes.collect { axis ->
+			def face = ordinal(located, axis.name, destination)
+			Vector3d direction = target.minus(face.placedPoint)
+			if (direction.magnitude() <= Plane.getEPSILON())
+				throw new IllegalArgumentException("Loft target coincides with face " + axis.name)
+			face.score = face.placedNormal.dot(direction.normalized())
+			if (!Double.isFinite(face.score)) throw new IllegalArgumentException("Invalid placed normal for face " + axis.name)
+			return face
+		}
+		Map selected = scored.max { it.score }
+		if (selected.score <= 0)
+			throw new IllegalArgumentException("No ordinal face points toward the loft target")
+		Log.debug("Ordinal loft face: selected=" + selected.name + "; scores=" + scored.collectEntries { [(it.name): it.score] })
+		return selected
+	}
+
+	Transform plane(Map face, Vector3d point) {
+		Vector3d u = face.u, v = face.v, n = face.normal
+		return new Transform(new Matrix4d([u.x,v.x,n.x,point.x, u.y,v.y,n.y,point.y,
+			u.z,v.z,n.z,point.z, 0d,0d,0d,1d] as double[]))
+	}
+
+	Polygon slice(Map located, Map face) {
+		double inset = Math.min(Plane.getEPSILON(), face.thickness / 2)
+		if (!Double.isFinite(inset) || inset <= 0)
+			throw new IllegalArgumentException("Invalid loft face thickness")
+		Vector3d samplePoint = face.point.minus(face.normal.times(inset))
+		def profiles = new CSGManifold3d().sliceAtZero(located.source, plane(face, samplePoint), 0d)
+		if (profiles == null || profiles.size() != 1)
+			throw new IllegalArgumentException("Expected one contour on ordinal face " + face.name + "; got " + (profiles == null ? "null" : profiles.size()))
+		Polygon profile = Polygon.fromPoints(contourTools.outline(profiles[0]))
+		// Sample inside the original face, then return the section to its actual surface;
+		Polygon placed = profile.transformed(face.pose.copy().apply(plane(face, face.point)))
+		Log.debug("Ordinal loft slice: face=" + face.name + "; vertices=" + placed.getPoints().size() + "; normal=" + face.placedNormal)
+		return placed
+	}
+
+	CSG loft(Polygon first, Polygon second) {
+		// Load at the operation boundary so older runtimes retain their original parts on failure;
+		Class api = getClass().getClassLoader().loadClass("eu.mihosoft.vrl.v3d.loft.Loft")
+		CSG bridge = api.polygons(first, second)
+		if (bridge == null || bridge.getTriCount() == 0)
+			throw new IllegalStateException("Face loft returned no geometry")
+		return bridge
+	}
+
+	CSG join(CSG destination, Map bar, Polygon first, Polygon second, def db, List<CSG> cutouts = []) {
+		def backend = new CSGManifold3d()
+		CSG bridge = loft(first, second)
+		CSG barInFrame = bar.solid
+		if (!bar.frame.is(destination.getManipulator()))
+			barInFrame = bar.solid.transformed(TransformFactory.affineToCSG(destination.getManipulator()).inverse()
+				.apply(TransformFactory.affineToCSG(bar.frame)))
+		CSG joined = backend.batchUnion(destination, barInFrame, bridge)
+		List<CSG> allCutouts = new ArrayList<>(cutouts)
+		allCutouts.addAll(bar.getOrDefault("cutouts", []))
+		for (CSG cutter : allCutouts) {
+			Transform pose = destination.getManipulator().is(cutter.getManipulator()) ? new Transform()
+				: TransformFactory.affineToCSG(destination.getManipulator()).inverse().apply(TransformFactory.affineToCSG(cutter.getManipulator()))
+			joined = backend.difference(joined, cutter.transformed(pose))
+		}
+		if (joined == null || joined.getTriCount() == 0)
+			throw new IllegalStateException("Loft assembly returned no geometry")
+		joined.syncProperties(db, destination)
+		joined.setManipulator(destination.getManipulator())
+		joined.setColor(destination.getColor())
+		joined.setIsHole(false)
+		joined.setIsWireFrame(false)
+		joined.setManufacturing({ CSG incoming -> incoming })
+		for (String key : ["servo-screw-support", "servo-body-with-pin", "servo-foot"])
+			if (destination.getStorage().getValue(key).orElse(false)) joined.getStorage().set(key, true)
+		def owner = destination.getStorage().getValue("servo-vitamin-owner")
+		if (owner.isPresent()) joined.getStorage().set("servo-vitamin-owner", owner.get())
+		joined.getStorage().set("servo-loft-assembly", true)
+		if (bar.solid.getStorage().getValue("horn-bar-brace").orElse(false)) joined.getStorage().set("horn-bar-brace", true)
+		Log.debug("Ordinal face loft assembly: bridge triangles=" + bridge.getTriCount() + "; final cutouts=" + allCutouts.size() + "; grouped triangles=" + joined.getTriCount())
+		return joined
+	}
+}
+
 class myCadGen implements ICadGenerator{
 
 	final ServoInsertionCutter servoCutter = new ServoInsertionCutter()
 	final ServoMountingScrews servoMountingScrews = new ServoMountingScrews()
+	final HornHolderScrews hornHolderScrews = new HornHolderScrews(servoMountingScrews)
+	final HornBarBrace hornBarBrace = new HornBarBrace()
+	final ScrewAccessPath screwAccessPath = new ScrewAccessPath()
+	double hornScrewAngleDegrees = 23
+	double hornScrewTipInset = 4
 	final ServoSupportBlock supportBlock = new ServoSupportBlock(servoMountingScrews)
 	double supportOpacity = 0.5
 	final ServoLid servoLid = new ServoLid(servoCutter)
 	final ServoBodyPinGroup bodyPinGroup = new ServoBodyPinGroup()
 	final HornHolderBar linkBarBuilder = new HornHolderBar()
+	final OrdinalFaceLoft faceLoft = new OrdinalFaceLoft()
+	double footPinLength = 15
+	double footPinRadius = 5
+	double footRadius = 7.5
 	double linkBarSize = 10
 	double linkBarOffsetX = 23
 	double lastLinkBarRotationDegrees = 35
@@ -601,12 +901,14 @@ class myCadGen implements ICadGenerator{
 	CSG mountKeepaway = new Cylinder(SERVOhORNCIRCLERad-2,SERVOhORNCIRCLERad-2, SERVOhORNCIRCLERHeight,NumberOfFaces).toCSG().toZMin()
 	
 	eu.mihosoft.vrl.v3d.parametrics.CSGDatabaseInstance csgdb;
-	double offsetFromLinkToMounts = 30
 	public myCadGen(eu.mihosoft.vrl.v3d.parametrics.CSGDatabaseInstance db) {
 		csgdb=db;
 	}
-	private ArrayList<CSG> placedVitamins(def vitamins, Affine manipulator, TransformNR offset = new TransformNR(), boolean wireFrame = true, double servoRotation = 90, Map mountingScrewPairs = [:]) {
+	private ArrayList<CSG> placedVitamins(def vitamins, Affine manipulator, TransformNR offset = new TransformNR(), boolean wireFrame = true, double servoRotation = 90, Map mountingScrewPairs = [:],
+			Closure barHeightFor = { vitamin -> linkBarHeight(Vitamins.getConfiguration(vitamin.getType(), vitamin.getSize())) }) {
 		ArrayList<CSG> placedParts = []
+		Map screwOwners = [:]
+		mountingScrewPairs.each { owner, screws -> screws.each { screw -> screwOwners[screw.getName()] = owner } }
 		// Bake poses into geometry; CaDoodle creates fresh meshes without mesh-only offsets;
 		for (def vitamin : vitamins.findAll { wireFrame || it.getType() != "hobbyServo" }) {
 			try {
@@ -617,7 +919,7 @@ class myCadGen implements ICadGenerator{
 				}) : [origin]
 				if (isServo && parts.size() == 2) {
 					try {
-						def lidParts = buildServoLid(vitamin, servoRotation, parts[0], parts[1], mountingScrewPairs.get(vitamin.getName(), []))
+						def lidParts = buildServoLid(vitamin, servoRotation, parts[0], parts[1], mountingScrewPairs.get(vitamin.getName(), []), { -> barHeightFor(vitamin) })
 						parts = [parts[0]] + lidParts
 					} catch (VirtualMachineError | ThreadDeath fatal) {
 						throw fatal
@@ -654,9 +956,32 @@ class myCadGen implements ICadGenerator{
 							placed.getStorage().set("servo-vitamin-owner", vitamin.getName())
 							placed.setManufacturing({ CSG incoming -> incoming })
 						}
+						if (isServo && partIndex == 0) {
+							placed.getStorage().set("servo-cutout", true)
+							placed.getStorage().set("servo-vitamin-owner", vitamin.getName())
+						}
+						if (wireFrame && screwOwners.containsKey(vitamin.getName())) {
+							placed.getStorage().set("servo-screw-cutout", true)
+							placed.getStorage().set("servo-vitamin-owner", screwOwners[vitamin.getName()])
+						}
 						placed.setIsWireFrame(isServo ? false : wireFrame)
 						placed.setManipulator(manipulator)
 						return placed
+					}
+				}
+				if (wireFrame && screwOwners.containsKey(vitamin.getName())) {
+					appendGeometry(placedParts, "screw access path " + vitamin.getName()) {
+						Map dimensions = screwGeometryDimensions(vitamin, origin)
+						CSG path = screwAccessPath.build(dimensions, NumberOfFaces)
+							.transformed(TransformFactory.nrToCSG(vitamin.getLocation()))
+							.transformed(TransformFactory.nrToCSG(offset))
+						path.setManipulator(manipulator)
+						path.setIsHole(true)
+						path.getStorage().set("screw-access-path", true)
+						path.getStorage().set("servo-vitamin-owner", screwOwners[vitamin.getName()])
+						Log.debug("Screw access path: " + vitamin.getName() + "; diameter=" + dimensions.headDiameter
+							+ "; length=" + (dimensions.boltLength + dimensions.headHeight) + "; outward from head; internal cutter")
+						return path
 					}
 				}
 			} catch (VirtualMachineError | ThreadDeath fatal) {
@@ -683,7 +1008,14 @@ class myCadGen implements ICadGenerator{
 		return nominal + offset
 	}
 
-	private List<CSG> buildServoLid(def vitamin, double servoRotation, CSG servo, CSG extrusion, List<VitaminLocation> screws) {
+	private Map screwGeometryDimensions(VitaminLocation vitamin, CSG model) {
+		Map dimensions = Vitamins.getConfiguration(vitamin.getType(), vitamin.getSize())
+		return [headDiameter: screwHeadDiameter(dimensions, model),
+			headHeight: servoMountingScrews.dimension(dimensions, "headHeight"),
+			boltLength: servoMountingScrews.dimension(dimensions, "boltLength")]
+	}
+
+	private List<CSG> buildServoLid(def vitamin, double servoRotation, CSG servo, CSG extrusion, List<VitaminLocation> screws, Closure barHeight) {
 		if (screws.size() != 2)
 			throw new IllegalArgumentException("No complete mounting screw pair for " + vitamin.getName())
 		Transform toSliceFrame = new Transform().rotZ(90 - servoRotation)
@@ -711,12 +1043,15 @@ class myCadGen implements ICadGenerator{
 			servoCutter.reportFailure("Failed to build servo support block; retaining cones, lid and fit hole", error)
 		}
 		return servoLid.build(servo, extrusion, cylinderHeight, screwGeometry, lidCylinderDiameterAllowance, NumberOfFaces, lidFitOutset,
-			supportConeHeightRadiusRatio, supportConeProfileSteps, chamfer, supportBlocks, supportOpacity)
+			supportConeHeightRadiusRatio, supportConeProfileSteps, chamfer, supportBlocks, supportOpacity, { blank -> barHeight() })
 	}
 
 	private ArrayList<CSG> outputParts(ArrayList<CSG> parts) {
-		ArrayList<CSG> output = parts.findAll { !it.getStorage().getValue("servo-lid-fit").orElse(false) }
-		Log.debug("Servo CAD output: omitted " + (parts.size() - output.size()) + " internal lid keepaways; returning " + output.size() + " objects")
+		ArrayList<CSG> output = parts.findAll { !it.getStorage().getValue("servo-lid-fit").orElse(false)
+			&& !it.getStorage().getValue("screw-access-path").orElse(false) }
+		Log.debug("Servo CAD output: omitted " + parts.count { it.getStorage().getValue("servo-lid-fit").orElse(false) }
+			+ " lid keepaways and " + parts.count { it.getStorage().getValue("screw-access-path").orElse(false) }
+			+ " screw paths; returning " + output.size() + " objects")
 		return output
 	}
 
@@ -760,11 +1095,8 @@ class myCadGen implements ICadGenerator{
 			if (bodies.size() != 1)
 				throw new IllegalStateException("Expected one body for servo " + owner + ", found " + bodies.size())
 			CSG body = bodies[0]
-			def keepaways = parts.findAll { part ->
-				part.getStorage().getValue("servo-lid-fit").orElse(false)
-					&& part.getStorage().getValue("servo-vitamin-owner").filter { it == owner }.isPresent()
-			}
-			CSG grouped = bodyPinGroup.build(body, pin, csgdb, keepaways)
+			def cutouts = assemblyCutters(parts, owner)
+			CSG grouped = bodyPinGroup.build(body, pin, csgdb, cutouts)
 			grouped.getStorage().set("servo-vitamin-owner", owner)
 			parts.set(parts.indexOf(body), grouped)
 			Log.debug("Servo body/support pin: " + owner + "; triangles=" + grouped.getTriCount() + "; one solid in body frame")
@@ -787,17 +1119,183 @@ class myCadGen implements ICadGenerator{
 		pin.setManipulator(manipulator)
 		return pin
 	}
-	private CSG footWithRod(DHLink link, Affine manipulator) {
-		double linkLength = Math.abs(link.getR())
-		if (offsetFromLinkToMounts < 0 || offsetFromLinkToMounts >= linkLength)
-			throw new IllegalArgumentException("offsetFromLinkToMounts must be nonnegative and less than the final link length")
-
-		CSG rod = new Cylinder(5, 5, linkLength - offsetFromLinkToMounts, NumberOfFaces).toCSG().toZMin()
-			.roty(90)
-		CSG foot = new Sphere(7.5).toCSG().union(rod)
+	private Map footRecipe(Affine manipulator) {
+		if (![footPinLength, footPinRadius, footRadius].every { Double.isFinite(it) && it > 0 })
+			throw new IllegalArgumentException("Foot and pin dimensions must be finite and positive")
+		CSG pin = new Cylinder(footPinRadius, footPinRadius, footPinLength, NumberOfFaces).toCSG().toZMin()
+		Transform pose = new Transform().rotY(90)
+		CSG foot = new CSGManifold3d().union(new Sphere(footRadius).toCSG(), pin.transformed(pose))
 		foot.setManipulator(manipulator)
-		return foot
+		foot.getStorage().set("servo-foot", true)
+		Log.debug("Servo foot pin: length=" + footPinLength + "; radius=" + footPinRadius + "; original +Z cap points along foot-local -X")
+		return [source: pin, pose: pose, frame: manipulator, solid: foot]
 	}
+
+	private double linkBarHeight(Map dimensions) {
+		return (servoMountingScrews.dimension(dimensions, "servoShaftSideHeight")
+			+ SupportPinDistanceFromBottom + SupportPinHeight + SERVOhORNCIRCLERHeight)
+	}
+
+	private List<CSG> assemblyCutters(List<CSG> parts, String owner) {
+		def cutters = parts.findAll { part ->
+			part.getStorage().getValue("servo-vitamin-owner").filter { value -> value == owner }.isPresent()
+				&& (part.getStorage().getValue("servo-lid-fit").orElse(false)
+					|| part.getStorage().getValue("servo-cutout").orElse(false)
+					|| part.getStorage().getValue("servo-screw-cutout").orElse(false)
+					|| part.getStorage().getValue("screw-access-path").orElse(false))
+		}
+		Log.debug("Servo assembly cutouts: owner=" + owner + "; lid=" + cutters.count { it.getStorage().getValue("servo-lid-fit").orElse(false) }
+			+ "; servo=" + cutters.count { it.getStorage().getValue("servo-cutout").orElse(false) }
+			+ "; screws=" + cutters.count { it.getStorage().getValue("servo-screw-cutout").orElse(false) }
+			+ "; paths=" + cutters.count { it.getStorage().getValue("screw-access-path").orElse(false) })
+		return cutters
+	}
+
+	private double barRotation(DHParameterKinematics limb, int index) {
+		double theta = limb.getChain().getLinks().get(index).getTheta()
+		double adjustment = index == limb.getNumberOfLinks() - 1 ? lastLinkBarRotationDegrees : 0
+		return theta - Math.toRadians(adjustment)
+	}
+
+	private Map barRecipe(DHParameterKinematics limb, int index) {
+		def configuration = limb.getLinkConfiguration(index)
+		Map dimensions = Vitamins.getConfiguration(configuration.getElectroMechanicalType(), configuration.getElectroMechanicalSize())
+		double halfHeight = servoMountingScrews.dimension(dimensions, "servoShaftSideHeight") / 2
+		double height = linkBarHeight(dimensions)
+		TransformNR hornPose = configuration.getShaftVitamin().getLocation().copy()
+		hornPose.setZ(halfHeight)
+		Map bar = linkBarBuilder.recipe(linkBarSize, linkBarOffsetX, height, SERVOhORNCIRCLERHeight, chamfer,
+			barRotation(limb, index), hornPose, limb.getDHStep(index).inverse(), limb.getListener(index),
+			Color.color(Color.PURPLE.getRed(), Color.PURPLE.getGreen(), Color.PURPLE.getBlue(), supportOpacity))
+		bar.solid.getStorage().set("servo-vitamin-owner", configuration.getElectroMechanicalVitamin().getName())
+		try {
+			def pairs = registerHornMountingScrews(limb, index)
+			def hornScrews = pairs.get(configuration.getShaftVitamin().getName(), [])
+			if (hornScrews.size() != 2) throw new IllegalStateException("Missing horn screw pair for bar bracket")
+			Transform inverseDh = TransformFactory.nrToCSG(limb.getDHStep(index).inverse())
+			Transform holderPose = inverseDh.copy().apply(TransformFactory.nrToCSG(hornPose))
+			def screws = hornScrews.collect { vitamin ->
+				CSG model = MobileBaseCadManager.vitaminMakeCSG(csgdb, vitamin)
+				Map screw = screwGeometryDimensions(vitamin, model)
+				screw.pose = inverseDh.copy().apply(TransformFactory.nrToCSG(vitamin.getLocation()))
+				screw.solid = model.transformed(screw.pose).setManipulator(bar.frame).setIsHole(true)
+				return screw
+			}
+			Map bracket = hornBarBrace.build(bar, holderPose, screws, Math.abs(linkBarOffsetX), linkBarSize, SERVOhORNCIRCLERHeight,
+				SERVOhORNCIRCLERad, SupportPinDistanceFromBottom, lidFitOutset, lidCylinderDiameterAllowance, chamfer, NumberOfFaces)
+			bracket.solid.getStorage().set("servo-vitamin-owner", configuration.getElectroMechanicalVitamin().getName())
+			bar.solid = bracket.solid
+			bar.cutouts = bracket.cutouts
+		} catch (VirtualMachineError | ThreadDeath fatal) {
+			throw fatal
+		} catch (Throwable error) {
+			servoCutter.reportFailure("Failed to build horn bracket for link " + index + "; retaining plain bar", error)
+		}
+		return bar
+	}
+
+	private Map boxRecipe(DHParameterKinematics limb, int index, CSG body) {
+		def vitamin = limb.getLinkConfiguration(index).getElectroMechanicalVitamin()
+		Map dimensions = Vitamins.getConfiguration(vitamin.getType(), vitamin.getSize())
+		CSG source = supportBlock.build(dimensions, SupportPinDistanceFromBottom, chamfer, servoCutter.mountingFlangeEdge(dimensions))
+		Transform prefix = vitamin.getFrame() == VitaminFrame.LinkOrigin
+			? TransformFactory.nrToCSG(limb.getDHStep(index).inverse()) : new Transform()
+		Transform pose = prefix.apply(TransformFactory.nrToCSG(vitamin.getLocation()))
+			.apply(new Transform().rotZ(index == 1 ? 180 : 90))
+		return [source: source, pose: pose, frame: body.getManipulator(), solid: body]
+	}
+
+	private void connectPreviousBar(ArrayList<CSG> parts, DHParameterKinematics limb, int index) {
+		if (index == 0) return
+		List<Map> bars = []
+		try {
+			Map bar = barRecipe(limb, index - 1)
+			bars.add(bar)
+			String owner = limb.getLinkConfiguration(index).getElectroMechanicalVitamin().getName()
+			def bodies = parts.findAll { it.getStorage().getValue("servo-screw-support").orElse(false)
+				&& it.getStorage().getValue("servo-vitamin-owner").filter { value -> value == owner }.isPresent() }
+			if (bodies.size() != 1) throw new IllegalStateException("Expected one body for preceding-bar loft, got " + bodies.size())
+			CSG body = bodies[0]
+			Map box = boxRecipe(limb, index, body)
+			Affine frame = body.getManipulator()
+			Map barFace = faceLoft.facing(bar, faceLoft.center(box, frame), frame)
+			Map boxFace = faceLoft.facing(box, faceLoft.center(bar, frame), frame)
+			def cutouts = assemblyCutters(parts, owner)
+			CSG joined = faceLoft.join(body, bar, faceLoft.slice(bar, barFace), faceLoft.slice(box, boxFace), csgdb, cutouts)
+			joined.getStorage().set("servo-body-bar-loft", true)
+			parts.set(parts.indexOf(body), joined)
+			Log.debug("Servo body loft: link=" + index + "; preceding bar=" + (index-1) + "; bar face=" + barFace.name
+				+ "; box face=" + boxFace.name + "; previous-link frame; one grouped part")
+		} catch (VirtualMachineError | ThreadDeath fatal) {
+			throw fatal
+		} catch (Throwable error) {
+			servoCutter.reportFailure("Failed body/preceding-bar loft for link " + index + "; retaining body and bar separately", error)
+			for (Map bar : bars) parts.add(bar.solid)
+		}
+	}
+
+	private void connectFoot(ArrayList<CSG> parts, DHParameterKinematics limb, int index) {
+		Map endpoints = [:]
+		for (def endpoint : [[name: "foot", build: { footRecipe(limb.getListener(index)) }],
+				[name: "bar", build: { barRecipe(limb, index) }]]) {
+			try {
+				endpoints[endpoint.name] = endpoint.build()
+			} catch (VirtualMachineError | ThreadDeath fatal) {
+				throw fatal
+			} catch (Throwable error) {
+				servoCutter.reportFailure("Failed to build final-link " + endpoint.name + "; retaining other endpoint geometry", error)
+			}
+		}
+		if (endpoints.size() != 2) {
+			parts.addAll(endpoints.values().collect { it.solid })
+			return
+		}
+		try {
+			Map bar = endpoints.bar
+			Map foot = endpoints.foot
+			Affine frame = foot.frame
+			// The final link's frame origin is the located foot tip;
+			Map barFace = faceLoft.facing(bar, new Vector3d(0,0,0), frame)
+			Map pinFace = faceLoft.ordinal(foot, "+Z", frame)
+			CSG joined = faceLoft.join(foot.solid, bar, faceLoft.slice(bar, barFace), faceLoft.slice(foot, pinFace), csgdb)
+			joined.getStorage().set("servo-foot-bar-loft", true)
+			parts.add(joined)
+			Log.debug("Servo foot loft: link=" + index + "; bar face=" + barFace.name + "; pin face=+Z; pin length=" + footPinLength
+				+ "; current-link frame; one grouped part")
+		} catch (VirtualMachineError | ThreadDeath fatal) {
+			throw fatal
+		} catch (Throwable error) {
+			servoCutter.reportFailure("Failed final bar/foot loft; retaining bar and foot separately", error)
+			parts.addAll(endpoints.values().collect { it.solid })
+		}
+	}
+
+	private Map registerHornMountingScrews(DHParameterKinematics limb, int linkNumber) {
+		Map pairs = [:]
+		try {
+			def configuration = limb.getLinkConfiguration(linkNumber)
+			def manager = MobileBaseCadManager.get(csgdb, configuration)
+			if (manager == null)
+				throw new IllegalStateException("Cannot name horn screws without the owning CAD manager for " + limb.getScriptingName())
+			int limbIndex = manager.getMobileBase().getAllDHChains().indexOf(limb)
+			VitaminLocation horn = configuration.getShaftVitamin()
+			Map servoDimensions = Vitamins.getConfiguration(configuration.getElectroMechanicalType(), configuration.getElectroMechanicalSize())
+			TransformNR hornPose = horn.getLocation().copy()
+			hornPose.setZ(servoMountingScrews.dimension(servoDimensions, "servoShaftSideHeight") / 2)
+			Map screwDimensions = Vitamins.getConfiguration(mountingScrewVitaminType, mountingScrewVitaminSize)
+			Vector3d towardBar = new Transform().rotZ(-Math.toDegrees(barRotation(limb, linkNumber)))
+				.transform(new Vector3d(linkBarOffsetX, 0, 0))
+			pairs[horn.getName()] = hornHolderScrews.update(configuration, horn, limb.getScriptingName(), limbIndex, linkNumber,
+				mountingScrewVitaminType, mountingScrewVitaminSize, screwDimensions, SERVOhORNCIRCLERad, SERVOhORNCIRCLERHeight,
+				hornScrewTipInset, hornScrewAngleDegrees, towardBar, hornPose)
+		} catch (VirtualMachineError | ThreadDeath fatal) {
+			throw fatal
+		} catch (Throwable error) {
+			servoCutter.reportFailure("Failed to register horn mounting screws; retaining existing link geometry", error)
+		}
+		return pairs
+	}
+
 	private Map registerServoMountingScrews(DHParameterKinematics limb, int linkNumber, double servoRotation) {
 		Map pairs = [:]
 		try {
@@ -834,6 +1332,11 @@ class myCadGen implements ICadGenerator{
 			halfHeight - servo.bottomOfFlangeToTopOfBody + servo.flangeThickness)
 		conf.getShaftVitamin().getLocation().setZ(halfHeight)
 		Map mountingScrewPairs = registerServoMountingScrews(d, i, servoRotation)
+		mountingScrewPairs.putAll(registerHornMountingScrews(d, i))
+		Closure connectedBarHeight = { vitamin ->
+			def barConfiguration = d.getLinkConfiguration(i == 0 ? 0 : i - 1)
+			linkBarHeight(Vitamins.getConfiguration(barConfiguration.getElectroMechanicalType(), barConfiguration.getElectroMechanicalSize()))
+		}
 		TransformNR offset = d.getDHStep(i).inverse();
 		
 		ArrayList<CSG> back =[]
@@ -842,20 +1345,20 @@ class myCadGen implements ICadGenerator{
 		Affine manipulator = d.getListener(i);
 		
 		back.addAll(placedVitamins(d.getAbstractLink(i).getOriginVitamins(),
-				manipulator,offset,false,servoRotation,mountingScrewPairs));
+				manipulator,offset,false,servoRotation,mountingScrewPairs,connectedBarHeight));
 		back.addAll(placedVitamins(d.getAbstractLink(i).getDefaultVitamins(),
-				manipulator,new TransformNR(),false,servoRotation,mountingScrewPairs));
+				manipulator,new TransformNR(),false,servoRotation,mountingScrewPairs,connectedBarHeight));
 		back.addAll(placedVitamins(d.getAbstractLink(i).getPreviousLinkVitamins(),
-				lastLinkAffine,new TransformNR(),false,servoRotation,mountingScrewPairs));
+				lastLinkAffine,new TransformNR(),false,servoRotation,mountingScrewPairs,connectedBarHeight));
 		for(CSG c:back) {
 			c.getStorage().set("no-physics",true)
 		}
 		back.addAll(placedVitamins(d.getAbstractLink(i).getOriginVitamins(),
-				manipulator,offset,true,servoRotation,mountingScrewPairs));
+				manipulator,offset,true,servoRotation,mountingScrewPairs,connectedBarHeight));
 		back.addAll(placedVitamins(d.getAbstractLink(i).getDefaultVitamins(),
-				manipulator,new TransformNR(),true,servoRotation,mountingScrewPairs));
+				manipulator,new TransformNR(),true,servoRotation,mountingScrewPairs,connectedBarHeight));
 		back.addAll(placedVitamins(d.getAbstractLink(i).getPreviousLinkVitamins(),
-				lastLinkAffine,new TransformNR(),true,servoRotation,mountingScrewPairs));
+				lastLinkAffine,new TransformNR(),true,servoRotation,mountingScrewPairs,connectedBarHeight));
 		for(CSG c:back) {
 			if( c!=null && !isServoGeneratedPart(c)) {
 				c.setManufacturing({return null})
@@ -864,25 +1367,10 @@ class myCadGen implements ICadGenerator{
 		}
 		appendGeometry(back, "horn mount") { hornMount(conf.getShaftVitamin(), offset, manipulator) }
 		appendBodyWithPin(back, conf.getElectroMechanicalVitamin().getName(), halfHeight, lastLinkAffine)
-		appendGeometry(back, "horn-holder support bar") {
-			double height = 2 * halfHeight + SupportPinDistanceFromBottom + SupportPinHeight + SERVOhORNCIRCLERHeight
-			double theta = d.getChain().getLinks().get(i).getTheta()
-			double adjustment = i == d.getNumberOfLinks() - 1 ? lastLinkBarRotationDegrees : 0
-			double barAngle = theta - Math.toRadians(adjustment)
-			CSG bar = linkBarBuilder.build(linkBarSize, linkBarOffsetX, height, SERVOhORNCIRCLERHeight, chamfer, barAngle,
-				conf.getShaftVitamin().getLocation(), offset, manipulator,
-				Color.color(Color.PURPLE.getRed(), Color.PURPLE.getGreen(), Color.PURPLE.getBlue(), supportOpacity))
-			bar.getStorage().set("servo-vitamin-owner", conf.getElectroMechanicalVitamin().getName())
-			Log.debug("Servo horn-holder bar: limb=" + d.getScriptingName() + "; link=" + i + "; square side=" + linkBarSize
-				+ "; holder-local X offset=" + linkBarOffsetX + "; holder-local Z=[" + (SERVOhORNCIRCLERHeight - height)
-				+ "," + SERVOhORNCIRCLERHeight + "]; height=" + height
-				+ "; DH theta degrees=" + Math.toDegrees(theta) + "; last-link adjustment degrees=" + adjustment + "; applied Z adjustment degrees=" + (-adjustment) + "; total bar degrees=" + Math.toDegrees(barAngle)
-				+ "; X offset then Z rotation then horn pose then inverse DH; horn-holder/current-link frame")
-			return bar
-		}
-		if (i == d.getNumberOfLinks() - 1) {
-			appendGeometry(back, "foot") { footWithRod(d.getChain().getLinks().get(i), manipulator) }
-		}
+		connectPreviousBar(back, d, i)
+		if (i == d.getNumberOfLinks() - 1)
+			connectFoot(back, d, i)
+
 		return outputParts(back);
 	}
 
