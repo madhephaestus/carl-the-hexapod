@@ -1534,18 +1534,18 @@ class myCadGen implements ICadGenerator{
 			Transform initialPlacement = pinSideBracket.screwPlacementTransform(Math.abs(linkBarOffsetX) + bracketRectangleExtension,
 				servoMountingScrews.dimension(screwConfig, "headDiameter"),
 				servoMountingScrews.dimension(screwConfig, "headHeight"), angle)
-			def screwVitamin = pinSideScrew.update(configuration, VitaminFrame.previousLinkTip,
+			def screwVitamin = pinSideScrew.update(configuration, VitaminFrame.DefaultFrame,
 				"pinSideScrew/" + limb.getScriptingName() + "/link-" + index + "/" + owner,
 				mountingScrewVitaminType, mountingScrewVitaminSize,
-				TransformFactory.csgToNR(new Transform().movez(bottom).apply(initialPlacement)))
+				TransformFactory.csgToNR(pinPose.copy().apply(initialPlacement)))
 			CSG screwModel = MobileBaseCadManager.vitaminMakeCSG(csgdb, screwVitamin)
 			Map screwSpec = screwGeometryDimensions(screwVitamin, screwModel)
 			screwSpec.model = screwModel
 			Map bracket = pinSideBracket.build(bar, pinPose, SupportPinDiameter / 2, SupportPinHeight,
 				SupportPinDistanceFromBottom, lidFitOutset, Math.abs(linkBarOffsetX) + bracketRectangleExtension, linkBarSize, chamfer, NumberOfFaces,
 				screwSpec, lidCylinderDiameterAllowance, supportConeHeightRadiusRatio, supportConeProfileSteps, supportOpacity)
-			// The screw pose is registered in the previous-link frame; the pin frame is that frame moved to the pin bottom;
-			screwVitamin.setLocation(TransformFactory.csgToNR(new Transform().movez(bottom).apply(bracket.screwPlacement)))
+			// Match the green bracket's current-link frame and the transform used by its screw cutter;
+			screwVitamin.setLocation(TransformFactory.csgToNR(pinPose.copy().apply(bracket.screwPlacement)))
 			// Rectangle and screw remain cutters so downstream grouping keeps the pin-side separation;
 			bar.cutouts = (bar.cutouts ?: []) + [bracket.rectangle, bracket.screwSolid]
 			bar.solid = bracket.solid
