@@ -9,6 +9,7 @@ import com.neuronrobotics.sdk.addons.kinematics.VitaminFrame
 import com.neuronrobotics.sdk.addons.kinematics.VitaminLocation
 import com.neuronrobotics.sdk.addons.kinematics.MobileBase
 import com.neuronrobotics.sdk.addons.kinematics.math.TransformNR
+import com.neuronrobotics.sdk.addons.kinematics.math.RotationNR
 
 import eu.mihosoft.vrl.v3d.CSG
 import eu.mihosoft.vrl.v3d.Cube
@@ -913,6 +914,52 @@ class CsgPropertyCarry {
 	}
 }
 
+class LinkFiducialPin {
+	static final String NAME = "linkFiducialPin"
+	static final String TYPE = "ElecFreakPin"
+	static final String SIZE = "RoundRound"
+
+	Map build(CSG pin, DHParameterKinematics limb, int linkIndex, double footRadius, double footPinRadius) {
+		if (pin == null || pin.getTriCount() == 0)
+			throw new IllegalArgumentException("Link fiducial requires a " + TYPE + " vitamin model")
+		if (![footRadius, footPinRadius].every { Double.isFinite(it) && it > 0 })
+			throw new IllegalArgumentException("Invalid foot dimensions for link fiducial pin")
+		// Center the pin on its own Z extent before placement;
+		pin = pin.movez(-pin.getTotalZ() / 2)
+		// Beyond the foot ball, on the foot pin radius, pointing radially out of the foot pin;
+		TransformNR offset = new TransformNR(-footRadius - pin.getTotalX() / 2, footPinRadius, 0, new RotationNR(90, 0, 0))
+		TransformNR linkFiducial = limb.getLinkConfiguration(linkIndex).getLinkFiducialTransform()
+		if (linkFiducial == null)
+			throw new IllegalArgumentException("Missing link fiducial transform for link " + linkIndex)
+		TransformNR pose = linkFiducial.times(offset)
+		// Vitamin placement transforms the raw model, so carry the Z centering in its location;
+		TransformNR location = pose.times(new TransformNR(0, 0, -pin.getTotalZ() / 2))
+		return [pin: pin, pose: pose, location: location]
+	}
+
+	VitaminLocation update(def holder, TransformNR location) {
+		boolean wasPaused = holder.isPauseEvents()
+		holder.setPauseEvents(true)
+		try {
+			VitaminLocation vitamin = holder.getVitamins().find { it.getName() == NAME }
+			if (vitamin == null) {
+				vitamin = new VitaminLocation(false, NAME, TYPE, SIZE, location)
+				vitamin.setFrame(VitaminFrame.DefaultFrame)
+				holder.addVitamin(vitamin)
+			} else {
+				if (vitamin.getType() != TYPE) vitamin.setType(TYPE)
+				if (vitamin.getSize() != SIZE) vitamin.setSize(SIZE)
+				if (vitamin.isScript()) vitamin.setScript(false)
+				if (vitamin.getFrame() != VitaminFrame.DefaultFrame) vitamin.setFrame(VitaminFrame.DefaultFrame)
+				if (vitamin.getLocation().getXml() != location.getXml()) vitamin.setLocation(location)
+			}
+			return vitamin
+		} finally {
+			holder.setPauseEvents(wasPaused)
+		}
+	}
+}
+
 class OrdinalFaceLoft {
 	final ServoLidChamfer contourTools = new ServoLidChamfer()
 	final SliceProfileExtrusion profileExtrusion = new SliceProfileExtrusion()
@@ -1109,6 +1156,7 @@ class myCadGen implements ICadGenerator{
 	final ServoBodyPinGroup bodyPinGroup = new ServoBodyPinGroup()
 	final HornHolderBar linkBarBuilder = new HornHolderBar()
 	final OrdinalFaceLoft faceLoft = new OrdinalFaceLoft()
+	final LinkFiducialPin linkFiducialPin = new LinkFiducialPin()
 	double footPinLength = 15
 	double footPinRadius = 5
 	double footRadius = 7.5
@@ -1561,6 +1609,26 @@ class myCadGen implements ICadGenerator{
 		}
 	}
 
+	private Map linkFiducialPinModel(DHParameterKinematics limb, int index) {
+		VitaminLocation raw = new VitaminLocation(false, LinkFiducialPin.NAME, LinkFiducialPin.TYPE, LinkFiducialPin.SIZE, new TransformNR())
+		raw.setFrame(VitaminFrame.DefaultFrame)
+		CSG model = MobileBaseCadManager.vitaminMakeCSG(csgdb, raw)
+		return linkFiducialPin.build(model, limb, index, footRadius, footPinRadius)
+	}
+
+	private void registerLinkFiducialPin(DHParameterKinematics limb, int index) {
+		try {
+			Map pin = linkFiducialPinModel(limb, index)
+			linkFiducialPin.update(limb.getLinkConfiguration(index), pin.location)
+			Log.debug("Link fiducial pin: link=" + index + "; type=" + LinkFiducialPin.TYPE + "/" + LinkFiducialPin.SIZE
+				+ "; pose=" + pin.location.toSimpleString() + "; registered on the link vitamins")
+		} catch (VirtualMachineError | ThreadDeath fatal) {
+			throw fatal
+		} catch (Throwable error) {
+			servoCutter.reportFailure("Failed to register link fiducial pin for link " + index, error)
+		}
+	}
+
 	private void connectFoot(ArrayList<CSG> parts, DHParameterKinematics limb, int index) {
 		Map endpoints = [:]
 		for (def endpoint : [[name: "foot", build: { footRecipe(limb.getListener(index)) }],
@@ -1583,6 +1651,10 @@ class myCadGen implements ICadGenerator{
 		try {
 			Map bar = endpoints.bar
 			Map foot = endpoints.foot
+			Map pin = linkFiducialPinModel(limb, index)
+			// Cut the fiducial pin in its location from the foot;
+			foot.solid = CsgPropertyCarry.inherit(new CSGManifold3d().difference(foot.solid,
+				pin.pin.transformed(TransformFactory.nrToCSG(pin.pose))), foot.solid)
 			Affine frame = foot.frame
 			Map barFace = faceLoft.ordinal(bar, "+X", frame)
 			Map pinFace = faceLoft.ordinal(foot, "+Z", frame)
@@ -1712,6 +1784,8 @@ class myCadGen implements ICadGenerator{
 			def barConfiguration = d.getLinkConfiguration(i == 0 ? 0 : i - 1)
 			linkBarHeight(Vitamins.getConfiguration(barConfiguration.getElectroMechanicalType(), barConfiguration.getElectroMechanicalSize()))
 		}
+		if (i == d.getNumberOfLinks() - 1)
+			registerLinkFiducialPin(d, i)
 		TransformNR offset = d.getDHStep(i).inverse();
 		
 		ArrayList<CSG> back =[]
