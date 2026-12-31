@@ -1,4 +1,5 @@
 import com.neuronrobotics.bowlerstudio.creature.ICadGenerator
+import com.neuronrobotics.bowlerstudio.creature.ICachedCadGenerator
 import com.neuronrobotics.bowlerstudio.creature.MobileBaseCadManager
 import com.neuronrobotics.bowlerstudio.physics.TransformFactory
 import com.neuronrobotics.bowlerstudio.scripting.cadoodle.PrintedPartPhysicalMetadata
@@ -12,6 +13,7 @@ import com.neuronrobotics.sdk.addons.kinematics.math.TransformNR
 import com.neuronrobotics.sdk.addons.kinematics.math.RotationNR
 
 import eu.mihosoft.vrl.v3d.CSG
+import eu.mihosoft.vrl.v3d.parametrics.CSGDatabaseInstance
 import eu.mihosoft.vrl.v3d.Cube
 import eu.mihosoft.vrl.v3d.Cylinder
 import eu.mihosoft.vrl.v3d.Sphere
@@ -181,6 +183,17 @@ class NamedVitaminPair {
 }
 
 class PinSideScrew {
+	CSG display(CSG cutter) {
+		CSG screw = cutter.clone()
+		screw.setManipulator(cutter.getManipulator())
+		screw.setIsHole(true)
+		screw.setIsWireFrame(false)
+		LinkCadCacheRuntime.manufacturing(screw, "omit", "pin-side-screw-display")
+		screw.getStorage().set("no-physics", true)
+		screw.getStorage().set("pin-side-screw-display", true)
+		return screw
+	}
+
 	VitaminLocation update(def holder, VitaminFrame frame, String name, String screwType, String screwSize,
 			TransformNR pose) {
 		if (name == null || name.isEmpty())
@@ -362,7 +375,7 @@ class HornHolderBar {
 		bar.setColor(color)
 		bar.setIsHole(false)
 		bar.setIsWireFrame(false)
-		bar.setManufacturing({ CSG incoming -> incoming })
+		LinkCadCacheRuntime.manufacturing(bar, "identity", "link-bar")
 		bar.getStorage().set("servo-link-bar", true)
 		return [source: source, pose: pose, frame: holderFrame, solid: bar]
 	}
@@ -472,7 +485,7 @@ class PinSideBracket {
 		pinSide.setColor(Color.color(0, 1, 0, opacity))
 		pinSide.setIsHole(false)
 		pinSide.setIsWireFrame(false)
-		pinSide.setManufacturing({ CSG incoming -> incoming })
+		LinkCadCacheRuntime.manufacturing(pinSide, "identity", "pin-side-bracket")
 		pinSide.getStorage().set("pin-side-bracket", true)
 		def owner = bar.solid.getStorage().getValue("servo-vitamin-owner")
 		if (owner.isPresent()) pinSide.getStorage().set("servo-vitamin-owner", owner.get())
@@ -489,7 +502,7 @@ class PinSideBracket {
 		main.setManipulator(bar.frame)
 		main.setIsHole(false)
 		main.setIsWireFrame(false)
-		main.setManufacturing({ CSG incoming -> incoming })
+		LinkCadCacheRuntime.manufacturing(main, "identity", "main-bracket")
 		main.getStorage().set("servo-link-bar", true)
 		if (owner.isPresent()) main.getStorage().set("servo-vitamin-owner", owner.get())
 		if (bar.solid.getStorage().getValue("horn-bar-brace").orElse(false)) main.getStorage().set("horn-bar-brace", true)
@@ -577,7 +590,7 @@ class HornBarBrace {
 		assembly.setManipulator(bar.frame)
 		assembly.setIsHole(false)
 		assembly.setIsWireFrame(false)
-		assembly.setManufacturing({ CSG incoming -> incoming })
+		LinkCadCacheRuntime.manufacturing(assembly, "identity", "horn-bar-brace")
 		assembly.getStorage().set("servo-link-bar", true)
 		assembly.getStorage().set("horn-bar-brace", true)
 		Log.debug("Horn bar bracket: rectangle=[" + length + "," + width + "," + bracketHeight + "]; holder height=" + height
@@ -895,7 +908,7 @@ class ServoBodyPinGroup {
 		grouped.setColor(body.getColor())
 		grouped.setIsHole(false)
 		grouped.setIsWireFrame(false)
-		grouped.setManufacturing({ CSG incoming -> incoming })
+		LinkCadCacheRuntime.manufacturing(grouped, "identity", "body-with-pin")
 		grouped.getStorage().set("servo-screw-support", true)
 		grouped.getStorage().set("servo-body-with-pin", true)
 		return grouped
@@ -1120,7 +1133,7 @@ class OrdinalFaceLoft {
 		joined.setColor(destination.getColor())
 		joined.setIsHole(false)
 		joined.setIsWireFrame(false)
-		joined.setManufacturing({ CSG incoming -> incoming })
+		LinkCadCacheRuntime.manufacturing(joined, "identity", "face-loft")
 		for (String key : ["servo-screw-support", "servo-body-with-pin", "servo-foot"])
 			if (destination.getStorage().getValue(key).orElse(false)) joined.getStorage().set(key, true)
 		def owner = destination.getStorage().getValue("servo-vitamin-owner")
@@ -1133,7 +1146,113 @@ class OrdinalFaceLoft {
 	}
 }
 
-class myCadGen implements ICadGenerator{
+class LinkCadCacheRuntime {
+	private static final com.google.gson.Gson JSON = new com.google.gson.Gson()
+	static final String POLICY = "kinematics-cache-manufacturing"
+	static final String ROLE = "kinematics-cache-role"
+
+	static CSG manufacturing(CSG part, String policy, String role) {
+		part.getStorage().set(POLICY, policy)
+		part.getStorage().set(ROLE, role)
+		restoreManufacturing(part)
+		return part
+	}
+
+	static void restoreManufacturing(CSG part) {
+		def policy = part.getStorage().getValue(POLICY).orElse("missing")
+		switch (policy) {
+			case "identity": part.setManufacturing({ CSG incoming -> incoming }); break
+			case "omit": part.setManufacturing({ CSG incoming -> null }); break
+			default: throw new IllegalArgumentException("Missing or unsupported cached manufacturing policy: " + policy)
+		}
+	}
+
+	static void parameterSource(CSG part, VitaminLocation vitamin) {
+		part.getStorage().set("kinematics-cache-parameter-source", JSON.toJson([
+			name: vitamin.getName(), type: vitamin.getType(), size: vitamin.getSize(), script: vitamin.isScript()]))
+	}
+
+	static void restoreParameters(List<CSG> parts, CSGDatabaseInstance db) {
+		Map<String, CSG> sources = [:]
+		for (CSG part : parts) {
+			def source = part.getStorage().getValue("kinematics-cache-parameter-source")
+			if (!source.isPresent()) continue
+			String json = source.get()
+			if (!sources.containsKey(json)) {
+				Map record = JSON.fromJson(json, Map)
+				VitaminLocation vitamin = new VitaminLocation(record.script, record.name, record.type, record.size, new TransformNR())
+				sources[json] = MobileBaseCadManager.vitaminMakeCSG(db, vitamin)
+			}
+			// Reattach source callbacks without replacing cached geometry, properties or live frames;
+			CSG sourcePart = sources[json]
+			for (String key : sourcePart.getParameters(db))
+				db.setParameter(part, db.get(key), sourcePart.getMapOfparametrics(db).get(key))
+			part.setRegenerate(sourcePart.getRegenerate())
+		}
+	}
+
+	static String filename(String value) {
+		return value.replaceAll("[^A-Za-z0-9._-]", "-")
+	}
+
+	static void prepare(DHParameterKinematics limb, int index, ArrayList<CSG> parts) {
+		Map counts = [:]
+		for (CSG part : parts) {
+			restoreManufacturing(part)
+			String role = part.getStorage().getValue(ROLE).get()
+			String owner = part.getStorage().getValue("servo-vitamin-owner")
+				.orElse(part.getStorage().getValue("kinematics-cache-vitamin-name").orElse("part"))
+			String stem = filename(limb.getScriptingName()) + "-link-" + index + "-" + filename(role) + "-" + filename(owner)
+			int occurrence = counts.getOrDefault(stem, 0)
+			counts[stem] = occurrence + 1
+			part.getStorage().set("kinematics-cache-name", stem + "-" + occurrence)
+		}
+		// Configuration and preceding-bar generation can update vitamins on other links;
+		List records = []
+		for (int link = 0; link < limb.getNumberOfLinks(); link++) {
+			for (VitaminLocation vitamin : limb.getLinkConfiguration(link).getVitamins()) {
+				TransformNR pose = vitamin.getLocation()
+				records.add([link: link, name: vitamin.getName(), type: vitamin.getType(), size: vitamin.getSize(),
+					script: vitamin.isScript(), frame: vitamin.getFrame().name(),
+					position: [pose.getX(), pose.getY(), pose.getZ()],
+					quaternion: [pose.getRotation().getRotationMatrix2QuaturnionW(), pose.getRotation().getRotationMatrix2QuaturnionX(),
+						pose.getRotation().getRotationMatrix2QuaturnionY(), pose.getRotation().getRotationMatrix2QuaturnionZ()]])
+			}
+		}
+		if (!parts.isEmpty()) parts[0].getStorage().set("kinematics-cache-vitamins", JSON.toJson(records))
+	}
+
+	static void restoreVitamins(DHParameterKinematics limb, String json) {
+		List records = JSON.fromJson(json, List)
+		for (def entry : records.groupBy { it.link }) {
+			def holder = limb.getLinkConfiguration(entry.key as int)
+			boolean wasPaused = holder.isPauseEvents()
+			holder.setPauseEvents(true)
+			try {
+				for (Map record : entry.value) {
+					TransformNR pose = new TransformNR(record.position as double[], record.quaternion as double[])
+					VitaminFrame frame = VitaminFrame.valueOf(record.frame)
+					VitaminLocation vitamin = holder.getVitamins().find { it.getName() == record.name }
+					if (vitamin == null) {
+						vitamin = new VitaminLocation(record.script, record.name, record.type, record.size, pose)
+						vitamin.setFrame(frame)
+						holder.addVitamin(vitamin)
+					} else {
+						if (vitamin.getType() != record.type) vitamin.setType(record.type)
+						if (vitamin.getSize() != record.size) vitamin.setSize(record.size)
+						if (vitamin.isScript() != record.script) vitamin.setScript(record.script)
+						if (vitamin.getFrame() != frame) vitamin.setFrame(frame)
+						if (vitamin.getLocation().getXml() != pose.getXml()) vitamin.setLocation(pose)
+					}
+				}
+			} finally {
+				holder.setPauseEvents(wasPaused)
+			}
+		}
+	}
+}
+
+class myCadGen implements ICadGenerator, ICachedCadGenerator{
 	String linkServoVitaminType = "hobbyServo"
 	String linkServoVitaminSize = "mg92b"
 	String linkShaftVitaminType = "hobbyServoHorn"
@@ -1196,7 +1315,8 @@ class myCadGen implements ICadGenerator{
 		Map screwOwners = [:]
 		mountingScrewPairs.each { owner, screws -> screws.each { screw -> screwOwners[screw.getName()] = owner } }
 		// Bake poses into geometry; CaDoodle creates fresh meshes without mesh-only offsets;
-		for (def vitamin : vitamins.findAll { wireFrame || it.getType() != "hobbyServo" }) {
+		// Pin-side screws are emitted with their bracket from the actual hole cutter;
+		for (def vitamin : vitamins.findAll { !it.getName().startsWith("pinSideScrew/") && (wireFrame || it.getType() != "hobbyServo") }) {
 			try {
 				CSG origin = MobileBaseCadManager.vitaminMakeCSG(csgdb, vitamin)
 				boolean isServo = vitamin.getType() == "hobbyServo"
@@ -1225,6 +1345,8 @@ class myCadGen implements ICadGenerator{
 						CSG placed = local.transformed(TransformFactory.nrToCSG(vitamin.getLocation()))
 							.transformed(TransformFactory.nrToCSG(offset))
 						placed.syncProperties(csgdb, origin)
+						LinkCadCacheRuntime.parameterSource(placed, vitamin)
+						placed.getStorage().set("kinematics-cache-vitamin-name", vitamin.getName())
 						if (isLid || isSupport)
 							PrintedPartPhysicalMetadata.clearInheritedMass(placed)
 						if (isServo)
@@ -1232,18 +1354,18 @@ class myCadGen implements ICadGenerator{
 						if (isLid) {
 							placed.setColor(Color.RED)
 							placed.getStorage().set("servo-lid", true)
-							placed.setManufacturing({ CSG incoming -> incoming })
+							LinkCadCacheRuntime.manufacturing(placed, "identity", "servo-lid")
 						}
 						if (isFitHole) {
 							placed.getStorage().set("servo-lid-fit", true)
 							placed.getStorage().set("servo-vitamin-owner", vitamin.getName())
-							placed.setManufacturing({ CSG incoming -> incoming })
+							LinkCadCacheRuntime.manufacturing(placed, "identity", "servo-lid-fit")
 						}
 						if (isSupport) {
 							placed.setColor(part.getColor())
 							placed.getStorage().set("servo-screw-support", true)
 							placed.getStorage().set("servo-vitamin-owner", vitamin.getName())
-							placed.setManufacturing({ CSG incoming -> incoming })
+							LinkCadCacheRuntime.manufacturing(placed, "identity", "servo-support")
 						}
 						if (fullHorn)
 							placed.getStorage().set("full-horn-display", true)
@@ -1374,6 +1496,7 @@ class myCadGen implements ICadGenerator{
 			.transformed(TransformFactory.nrToCSG(hornVitamin.getLocation()))
 			.transformed(TransformFactory.nrToCSG(offset))
 		mount.setManipulator(manipulator)
+		LinkCadCacheRuntime.manufacturing(mount, "identity", "horn-mount")
 		return mount
 	}
 	private CSG hornTrunkCutout(def hornVitamin, TransformNR offset, Affine manipulator) {
@@ -1384,7 +1507,7 @@ class myCadGen implements ICadGenerator{
 		trunked.setManipulator(manipulator)
 		trunked.setIsHole(true)
 		trunked.setIsWireFrame(false)
-		trunked.setManufacturing({ CSG incoming -> incoming })
+		LinkCadCacheRuntime.manufacturing(trunked, "identity", "horn-trunk")
 		trunked.getStorage().set("horn-trunk-cutout", true)
 		Log.debug("Horn trunk cutout: the trunked horn used to cut the mount hole is output as a hole; triangles=" + trunked.getTriCount())
 		return trunked
@@ -1423,8 +1546,15 @@ class myCadGen implements ICadGenerator{
 			.union(new Cylinder(gapRadius, gapRadius, SupportPinDistanceFromBottom, NumberOfFaces).toCSG().toZMin().movez(SupportPinHeight))
 			.movez(-servoHalfHeight-SupportPinDistanceFromBottom-SupportPinHeight)
 		pin.setManipulator(manipulator)
+		LinkCadCacheRuntime.manufacturing(pin, "identity", "support-pin")
 		return pin
 	}
+	private void appendPinSidePiece(ArrayList<CSG> parts, Map bar, CSG piece = bar.pinBracket) {
+		if (piece == null) return
+		parts.add(piece)
+		parts.add(pinSideScrew.display(bar.pinScrewCutter))
+	}
+
 	private CSG detachPinSidePiece(Map bar, List<CSG> cutters) {
 		CSG piece = bar.pinBracket
 		if (piece == null) return null
@@ -1443,7 +1573,7 @@ class myCadGen implements ICadGenerator{
 		piece.setColor(color)
 		piece.setIsHole(false)
 		piece.setIsWireFrame(false)
-		piece.setManufacturing({ CSG incoming -> incoming })
+		LinkCadCacheRuntime.manufacturing(piece, "identity", "pin-side-bracket")
 		piece.getStorage().set("pin-side-bracket", true)
 		if (owner.isPresent()) piece.getStorage().set("servo-vitamin-owner", owner.get())
 		return piece
@@ -1456,6 +1586,7 @@ class myCadGen implements ICadGenerator{
 		Transform pose = new Transform().rotY(90)
 		CSG foot = new CSGManifold3d().union(new Sphere(footRadius).toCSG(), pin.transformed(pose))
 		foot.setManipulator(manipulator)
+		LinkCadCacheRuntime.manufacturing(foot, "identity", "foot")
 		foot.getStorage().set("servo-foot", true)
 		Log.debug("Servo foot pin: length=" + footPinLength + "; radius=" + footPinRadius + "; original +Z cap points along foot-local -X")
 		return [source: pin, pose: pose, frame: manipulator, solid: foot]
@@ -1550,6 +1681,7 @@ class myCadGen implements ICadGenerator{
 			bar.cutouts = (bar.cutouts ?: []) + [bracket.rectangle, bracket.screwSolid]
 			bar.solid = bracket.solid
 			bar.pinBracket = bracket.bracket
+			bar.pinScrewCutter = bracket.screwSolid
 			bar.pinKeepaway = bracket.keepaway
 		} catch (VirtualMachineError | ThreadDeath fatal) {
 			throw fatal
@@ -1593,7 +1725,7 @@ class myCadGen implements ICadGenerator{
 			parts.set(parts.indexOf(body), joined)
 			CSG pinPiece = detachPinSidePiece(bar, cutouts)
 			if (pinPiece != null) {
-				parts.add(pinPiece)
+				appendPinSidePiece(parts, bar, pinPiece)
 				Log.debug("Pin-side piece: returned separately from the main bracket; triangles=" + pinPiece.getTriCount())
 			}
 			Log.debug("Servo body loft: link=" + index + "; preceding bar=" + (index-1) + "; bar face=" + barFace.name
@@ -1604,7 +1736,7 @@ class myCadGen implements ICadGenerator{
 			servoCutter.reportFailure("Failed body/preceding-bar loft for link " + index + "; retaining body and bar separately", error)
 			for (Map bar : bars) {
 				parts.add(bar.solid)
-				if (bar.pinBracket != null) parts.add(bar.pinBracket)
+				appendPinSidePiece(parts, bar)
 			}
 		}
 	}
@@ -1644,7 +1776,7 @@ class myCadGen implements ICadGenerator{
 		if (endpoints.size() != 2) {
 			for (Map endpoint : endpoints.values()) {
 				parts.add(endpoint.solid)
-				if (endpoint.pinBracket != null) parts.add(endpoint.pinBracket)
+				appendPinSidePiece(parts, endpoint)
 			}
 			return
 		}
@@ -1663,7 +1795,7 @@ class myCadGen implements ICadGenerator{
 			CSG joined = faceLoft.join(foot.solid, bar, barProfile, pinProfile, csgdb)
 			joined.getStorage().set("servo-foot-bar-loft", true)
 			parts.add(joined)
-			if (bar.pinBracket != null) parts.add(bar.pinBracket)
+			appendPinSidePiece(parts, bar)
 			Log.debug("Servo foot loft: link=" + index + "; bar face=" + barFace.name + "; pin face=+Z; pin length=" + footPinLength
 				+ "; current-link frame; one grouped part")
 		} catch (VirtualMachineError | ThreadDeath fatal) {
@@ -1672,7 +1804,7 @@ class myCadGen implements ICadGenerator{
 			servoCutter.reportFailure("Failed final bar/foot loft; retaining bar and foot separately", error)
 			for (Map endpoint : endpoints.values()) {
 				parts.add(endpoint.solid)
-				if (endpoint.pinBracket != null) parts.add(endpoint.pinBracket)
+				appendPinSidePiece(parts, endpoint)
 			}
 		}
 	}
@@ -1768,6 +1900,21 @@ class myCadGen implements ICadGenerator{
 		}
 	}
 
+
+	@Override
+	public ArrayList<CSG> generateCad(DHParameterKinematics d, int i, Map<File, CSG> cachedParts) {
+		if (!cachedParts.isEmpty()) {
+			ArrayList<CSG> parts = new ArrayList<>(cachedParts.values())
+			parts.each { LinkCadCacheRuntime.restoreManufacturing(it) }
+			LinkCadCacheRuntime.restoreVitamins(d, parts[0].getStorage().getValue("kinematics-cache-vitamins").get())
+			LinkCadCacheRuntime.restoreParameters(parts, csgdb)
+			return parts
+		}
+		ArrayList<CSG> parts = generateCad(d, i)
+		LinkCadCacheRuntime.prepare(d, i, parts)
+		return parts
+	}
+
 	@Override
 	public ArrayList<CSG> generateCad(DHParameterKinematics d, int i) {
 		configureLimbVitamins(d)
@@ -1810,7 +1957,7 @@ class myCadGen implements ICadGenerator{
 				lastLinkAffine,new TransformNR(),true,servoRotation,mountingScrewPairs,connectedBarHeight));
 		for(CSG c:back) {
 			if( c!=null && !isServoGeneratedPart(c)) {
-				c.setManufacturing({return null})
+				LinkCadCacheRuntime.manufacturing(c, "omit", "purchased")
 				c.setIsHole(true);
 			}
 		}
@@ -1835,7 +1982,7 @@ class myCadGen implements ICadGenerator{
 		back.addAll(placedVitamins(b.getVitamins(),b.getRootListener()));
 		for(CSG c:back) {
 			if (!isServoGeneratedPart(c))
-				c.setManufacturing({return null})
+				LinkCadCacheRuntime.manufacturing(c, "omit", "purchased")
 		}
 		for(DHParameterKinematics kin:b.getAllDHChains()) {
 			CSG limbRoot =new Cube(1).toCSG()
