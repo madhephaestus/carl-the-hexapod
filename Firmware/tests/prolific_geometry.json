@@ -1,0 +1,218 @@
+{
+  "source": "BowlerStudio/libraries/bowler-script-kernel/test/resources/physics/prolific-gyrocopter/project/Fantastical_Moonwalker_cD5IeeuF52-mobilbase.xml",
+  "sha256": "c6d5f480b6548b958fa5817dd3509388f4e0c2e1f7d728cdb93f4e0a25c48aa6",
+  "legs": [
+    {
+      "name": "Merry_Yeti_me7qoZQcOC",
+      "links": [
+        {
+          "name": "basePan",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 0,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0,
+          "dh": {
+            "theta": -90.0,
+            "d": 0.0,
+            "r": 32.0,
+            "alpha": -90.0
+          }
+        },
+        {
+          "name": "baseTilt",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 1,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0,
+          "dh": {
+            "theta": -35.0,
+            "d": 0.0,
+            "r": 60.0,
+            "alpha": 0.0
+          }
+        },
+        {
+          "name": "elbow",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 2,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0,
+          "dh": {
+            "theta": 80.0,
+            "d": 0.0,
+            "r": 60.0,
+            "alpha": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Effervescent_Aerotrain_So2zhCf6n7",
+      "links": [
+        {
+          "name": "basePan",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 3,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0,
+          "dh": {
+            "theta": -90.0,
+            "d": 0.0,
+            "r": 32.0,
+            "alpha": -90.0
+          }
+        },
+        {
+          "name": "baseTilt",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 4,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0,
+          "dh": {
+            "theta": -35.0,
+            "d": 0.0,
+            "r": 60.0,
+            "alpha": 0.0
+          }
+        },
+        {
+          "name": "elbow",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 5,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0,
+          "dh": {
+            "theta": 80.0,
+            "d": 0.0,
+            "r": 60.0,
+            "alpha": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Clever_Aerosled_Jj525G3Flk",
+      "links": [
+        {
+          "name": "basePan",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 6,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0,
+          "dh": {
+            "theta": 90.0,
+            "d": 0.0,
+            "r": 32.0,
+            "alpha": -90.0
+          }
+        },
+        {
+          "name": "baseTilt",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 7,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0,
+          "dh": {
+            "theta": -35.0,
+            "d": 0.0,
+            "r": 60.0,
+            "alpha": 0.0
+          }
+        },
+        {
+          "name": "elbow",
+          "board": "Splendid_Jet_HRidXhvrWr",
+          "channel": 0,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0,
+          "dh": {
+            "theta": 80.0,
+            "d": 0.0,
+            "r": 60.0,
+            "alpha": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sprightly_Robokitty_uc1Pd80Awp",
+      "links": [
+        {
+          "name": "basePan",
+          "board": "Splendid_Jet_HRidXhvrWr",
+          "channel": 1,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0,
+          "dh": {
+            "theta": 90.0,
+            "d": 0.0,
+            "r": 32.0,
+            "alpha": -90.0
+          }
+        },
+        {
+          "name": "baseTilt",
+          "board": "Splendid_Jet_HRidXhvrWr",
+          "channel": 2,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0,
+          "dh": {
+            "theta": -35.0,
+            "d": 0.0,
+            "r": 60.0,
+            "alpha": 0.0
+          }
+        },
+        {
+          "name": "elbow",
+          "board": "Splendid_Jet_HRidXhvrWr",
+          "channel": 3,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0,
+          "dh": {
+            "theta": 80.0,
+            "d": 0.0,
+            "r": 60.0,
+            "alpha": 0.0
+          }
+        }
+      ]
+    }
+  ]
+}
