@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "board": "Majestic_Leprechaun_0XBNRROkT6",
+  "robot": "prolific-example",
+  "radio": {
+    "group": 1,
+    "channel": 7
+  },
+  "servo_count": 8,
+  "links": [
+    {
+      "name": "Merry_Yeti_me7qoZQcOC/basePan",
+      "board": "Majestic_Leprechaun_0XBNRROkT6",
+      "channel": 0,
+      "kind": "revolute",
+      "scale": 1.0,
+      "offset": 90.0,
+      "lower": 0.0,
+      "upper": 180.0
+    },
+    {
+      "name": "Merry_Yeti_me7qoZQcOC/baseTilt",
+      "board": "Majestic_Leprechaun_0XBNRROkT6",
+      "channel": 1,
+      "kind": "revolute",
+      "scale": 1.0,
+      "offset": 90.0,
+      "lower": 0.0,
+      "upper": 180.0
+    },
+    {
+      "name": "Merry_Yeti_me7qoZQcOC/elbow",
+      "board": "Majestic_Leprechaun_0XBNRROkT6",
+      "channel": 2,
+      "kind": "revolute",
+      "scale": 1.0,
+      "offset": 90.0,
+      "lower": 0.0,
+      "upper": 180.0
+    },
+    {
+      "name": "Effervescent_Aerotrain_So2zhCf6n7/basePan",
+      "board": "Majestic_Leprechaun_0XBNRROkT6",
+      "channel": 3,
+      "kind": "revolute",
+      "scale": 1.0,
+      "offset": 90.0,
+      "lower": 0.0,
+      "upper": 180.0
+    },
+    {
+      "name": "Effervescent_Aerotrain_So2zhCf6n7/baseTilt",
+      "board": "Majestic_Leprechaun_0XBNRROkT6",
+      "channel": 4,
+      "kind": "revolute",
+      "scale": 1.0,
+      "offset": 90.0,
+      "lower": 0.0,
+      "upper": 180.0
+    },
+    {
+      "name": "Effervescent_Aerotrain_So2zhCf6n7/elbow",
+      "board": "Majestic_Leprechaun_0XBNRROkT6",
+      "channel": 5,
+      "kind": "revolute",
+      "scale": 1.0,
+      "offset": 90.0,
+      "lower": 0.0,
+      "upper": 180.0
+    },
+    {
+      "name": "Clever_Aerosled_Jj525G3Flk/basePan",
+      "board": "Majestic_Leprechaun_0XBNRROkT6",
+      "channel": 6,
+      "kind": "revolute",
+      "scale": 1.0,
+      "offset": 90.0,
+      "lower": 0.0,
+      "upper": 180.0
+    },
+    {
+      "name": "Clever_Aerosled_Jj525G3Flk/baseTilt",
+      "board": "Majestic_Leprechaun_0XBNRROkT6",
+      "channel": 7,
+      "kind": "revolute",
+      "scale": 1.0,
+      "offset": 90.0,
+      "lower": 0.0,
+      "upper": 180.0
+    }
+  ]
+}

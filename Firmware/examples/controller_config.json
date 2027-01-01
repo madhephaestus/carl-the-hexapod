@@ -1,0 +1,532 @@
+{
+  "schema_version": 1,
+  "robots": [
+    {
+      "schema_version": 1,
+      "id": "prolific-example",
+      "radio": {
+        "group": 1,
+        "channel": 7
+      },
+      "boards": [
+        {
+          "id": "Majestic_Leprechaun_0XBNRROkT6",
+          "type": "wukong",
+          "servo_count": 8
+        },
+        {
+          "id": "Splendid_Jet_HRidXhvrWr",
+          "type": "wukong",
+          "servo_count": 8
+        }
+      ],
+      "links": [
+        {
+          "name": "Merry_Yeti_me7qoZQcOC/basePan",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 0,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0
+        },
+        {
+          "name": "Merry_Yeti_me7qoZQcOC/baseTilt",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 1,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0
+        },
+        {
+          "name": "Merry_Yeti_me7qoZQcOC/elbow",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 2,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0
+        },
+        {
+          "name": "Effervescent_Aerotrain_So2zhCf6n7/basePan",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 3,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0
+        },
+        {
+          "name": "Effervescent_Aerotrain_So2zhCf6n7/baseTilt",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 4,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0
+        },
+        {
+          "name": "Effervescent_Aerotrain_So2zhCf6n7/elbow",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 5,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0
+        },
+        {
+          "name": "Clever_Aerosled_Jj525G3Flk/basePan",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 6,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0
+        },
+        {
+          "name": "Clever_Aerosled_Jj525G3Flk/baseTilt",
+          "board": "Majestic_Leprechaun_0XBNRROkT6",
+          "channel": 7,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0
+        },
+        {
+          "name": "Clever_Aerosled_Jj525G3Flk/elbow",
+          "board": "Splendid_Jet_HRidXhvrWr",
+          "channel": 0,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0
+        },
+        {
+          "name": "Sprightly_Robokitty_uc1Pd80Awp/basePan",
+          "board": "Splendid_Jet_HRidXhvrWr",
+          "channel": 1,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0
+        },
+        {
+          "name": "Sprightly_Robokitty_uc1Pd80Awp/baseTilt",
+          "board": "Splendid_Jet_HRidXhvrWr",
+          "channel": 2,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0
+        },
+        {
+          "name": "Sprightly_Robokitty_uc1Pd80Awp/elbow",
+          "board": "Splendid_Jet_HRidXhvrWr",
+          "channel": 3,
+          "kind": "revolute",
+          "scale": 1.0,
+          "offset": 90.0,
+          "lower": 0.0,
+          "upper": 180.0
+        }
+      ],
+      "limbs": [
+        {
+          "name": "Merry_Yeti_me7qoZQcOC",
+          "links": [
+            "Merry_Yeti_me7qoZQcOC/basePan",
+            "Merry_Yeti_me7qoZQcOC/baseTilt",
+            "Merry_Yeti_me7qoZQcOC/elbow"
+          ],
+          "dh": [
+            {
+              "theta": -90.0,
+              "d": 0.0,
+              "r": 32.0,
+              "alpha": -90.0
+            },
+            {
+              "theta": -35.0,
+              "d": 0.0,
+              "r": 60.0,
+              "alpha": 0.0
+            },
+            {
+              "theta": 80.0,
+              "d": 0.0,
+              "r": 60.0,
+              "alpha": 0.0
+            }
+          ],
+          "solver": "default_dh",
+          "base_transform": [
+            [
+              0.0,
+              -0.7071067811865478,
+              -0.7071067811865471,
+              14.07055967020409
+            ],
+            [
+              -0.9238795325112866,
+              -0.27059805007309845,
+              0.27059805007309856,
+              64.0
+            ],
+            [
+              -0.3826834323650897,
+              0.6532814824381878,
+              -0.6532814824381887,
+              -77.0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "tip_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "role": "leg"
+        },
+        {
+          "name": "Effervescent_Aerotrain_So2zhCf6n7",
+          "links": [
+            "Effervescent_Aerotrain_So2zhCf6n7/basePan",
+            "Effervescent_Aerotrain_So2zhCf6n7/baseTilt",
+            "Effervescent_Aerotrain_So2zhCf6n7/elbow"
+          ],
+          "dh": [
+            {
+              "theta": -90.0,
+              "d": 0.0,
+              "r": 32.0,
+              "alpha": -90.0
+            },
+            {
+              "theta": -35.0,
+              "d": 0.0,
+              "r": 60.0,
+              "alpha": 0.0
+            },
+            {
+              "theta": 80.0,
+              "d": 0.0,
+              "r": 60.0,
+              "alpha": 0.0
+            }
+          ],
+          "solver": "default_dh",
+          "base_transform": [
+            [
+              0.0,
+              0.7071067811865471,
+              0.7071067811865479,
+              6.953092023674458
+            ],
+            [
+              -0.9238795325112864,
+              0.2705980500730991,
+              -0.2705980500730988,
+              -47.0
+            ],
+            [
+              -0.3826834323650905,
+              -0.6532814824381884,
+              0.6532814824381878,
+              16.000000000000007
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "tip_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "role": "leg"
+        },
+        {
+          "name": "Clever_Aerosled_Jj525G3Flk",
+          "links": [
+            "Clever_Aerosled_Jj525G3Flk/basePan",
+            "Clever_Aerosled_Jj525G3Flk/baseTilt",
+            "Clever_Aerosled_Jj525G3Flk/elbow"
+          ],
+          "dh": [
+            {
+              "theta": 90.0,
+              "d": 0.0,
+              "r": 32.0,
+              "alpha": -90.0
+            },
+            {
+              "theta": -35.0,
+              "d": 0.0,
+              "r": 60.0,
+              "alpha": 0.0
+            },
+            {
+              "theta": 80.0,
+              "d": 0.0,
+              "r": 60.0,
+              "alpha": 0.0
+            }
+          ],
+          "solver": "default_dh",
+          "base_transform": [
+            [
+              0.0,
+              0.7071067811865479,
+              -0.7071067811865471,
+              -0.31779999644760437
+            ],
+            [
+              0.923879532511287,
+              -0.2705980500730981,
+              -0.2705980500730984,
+              -46.0
+            ],
+            [
+              -0.3826834323650895,
+              -0.6532814824381881,
+              -0.6532814824381887,
+              -75.0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "tip_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "role": "leg"
+        },
+        {
+          "name": "Sprightly_Robokitty_uc1Pd80Awp",
+          "links": [
+            "Sprightly_Robokitty_uc1Pd80Awp/basePan",
+            "Sprightly_Robokitty_uc1Pd80Awp/baseTilt",
+            "Sprightly_Robokitty_uc1Pd80Awp/elbow"
+          ],
+          "dh": [
+            {
+              "theta": 90.0,
+              "d": 0.0,
+              "r": 32.0,
+              "alpha": -90.0
+            },
+            {
+              "theta": -35.0,
+              "d": 0.0,
+              "r": 60.0,
+              "alpha": 0.0
+            },
+            {
+              "theta": 80.0,
+              "d": 0.0,
+              "r": 60.0,
+              "alpha": 0.0
+            }
+          ],
+          "solver": "default_dh",
+          "base_transform": [
+            [
+              0.0,
+              -0.7071067811865479,
+              0.7071067811865471,
+              15.50891718732342
+            ],
+            [
+              0.923879532511287,
+              0.27059805007309823,
+              0.2705980500730984,
+              67.0
+            ],
+            [
+              -0.3826834323650895,
+              0.6532814824381881,
+              0.6532814824381887,
+              16.000000000000007
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "tip_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "role": "leg"
+        }
+      ],
+      "drive": {
+        "type": "carl_dynamic_walking"
+      },
+      "fiducial_to_global": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "robot_to_fiducial": [
+        [
+          0.0,
+          0.0,
+          -1.0,
+          -46.0
+        ],
+        [
+          1.0,
+          0.0,
+          0.0,
+          -33.99999999999999
+        ],
+        [
+          0.0,
+          -1.0,
+          0.0,
+          14.0
+        ],
+        [
+          0,
+          0,
+          0,
+          1
+        ]
+      ]
+    }
+  ]
+}

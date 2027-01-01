@@ -9,7 +9,9 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+FIRMWARE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(FIRMWARE / 'Robot'))
+sys.path.insert(0, str(FIRMWARE / 'Controller'))
 from AbstractLink import AbstractLink
 from config import validate_controller, validate_receiver, identifier
 from controller import Controller
@@ -93,6 +95,7 @@ class RuntimeTests(unittest.TestCase):
     def test_fractional_lower_limit_survives_hardware_truncation(self):
         link = self.robot['links'][0]
         link['lower'] = 90.5
+        self.controller = Controller(dict(schema_version=1, robots=[self.robot]), self.radio)
         with self.assertRaises(ValueError):
             self.controller.command_joints({link['name']: .6})
         board = Mock()
@@ -104,7 +107,8 @@ class RuntimeTests(unittest.TestCase):
     def test_drive_is_explicit_and_api_callback_is_limb_named(self):
         self.assertIsNone(self.controller.driver)
         engine = Mock()
-        self.robot['drive'] = dict(type='walking')
+        engine.DRIVE_TYPE = 'carl_dynamic_walking'
+        self.robot['drive'] = dict(type='carl_dynamic_walking')
         with patch.dict(sys.modules, {'WalkingDriveEngine': types.SimpleNamespace(WalkingDriveEngine=engine)}):
             self.controller.enable_drive(123)
         self.assertEqual(engine.call_args.kwargs['now_ms'], 123)
@@ -113,8 +117,8 @@ class RuntimeTests(unittest.TestCase):
         self.radio.send_bytes.assert_called_once()
 
     def test_routes_and_ids(self):
-        self.assertEqual(identifier('é' * 16), 'é' * 16)
-        for value in ('', 'é' * 17, 1):
+        self.assertEqual(identifier('é' * 51), 'é' * 51)
+        for value in ('', 'é' * 52, 1):
             with self.assertRaises(ValueError):
                 identifier(value)
         second = copy.deepcopy(self.robot)
@@ -130,6 +134,19 @@ class RuntimeTests(unittest.TestCase):
         for data in (b'', b'CD\x02xxx', b'CD\x01\x01\x00\x01x', b'CD\x01\x01\x01\x01\xffx', b'x' * 252):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 protocol.unpack(data)
+
+    def test_generated_operation_names_and_largest_supported_packet(self):
+        name = 'Fantastical_Moonwalker_cD5IeeuF52'
+        self.assertEqual(identifier(name), name)
+        commands = [(0, i, 90) for i in range(8)] + [(1, i, 0) for i in range(2)]
+        packet = protocol.commands('r' * 102, 'b' * 102, commands)
+        self.assertEqual(len(packet), 250)
+        kind, robot, board, payload = protocol.unpack(packet)
+        self.assertEqual(robot, 'r' * 102)
+        self.assertEqual(board, 'b' * 102)
+        self.assertEqual(len(protocol.decode_commands(payload)), 10)
+        with self.assertRaises(ValueError):
+            identifier('x' * 103)
 
     def test_wukong_exact_wire_bytes(self):
         i2c = Mock()

@@ -1,5 +1,5 @@
 """WuKong packets from elecfreaks/pxt-wukong main.ts; no MakeCode runtime."""
-from AbstractLink import number
+from config import number, integer
 
 
 class WuKong:
@@ -9,11 +9,13 @@ class WuKong:
         self.i2c = i2c
 
     def servo(self, channel, angle):
-        if type(channel) is not int or not 0 <= channel < 8 or not 0 <= number(angle) <= 180:
+        integer(channel, 0, 7)
+        if not 0 <= number(angle) <= 180:
             raise ValueError('Invalid servo command')
         self.i2c.write(0x10, bytes((self.SERVO_REGISTERS[channel], int(angle), 0, 0)))
 
     def motor(self, channel, speed):
-        if type(channel) is not int or not 0 <= channel < 2 or not -100 <= number(speed) <= 100:
+        integer(channel, 0, 1)
+        if not -100 <= number(speed) <= 100:
             raise ValueError('Invalid motor command')
         self.i2c.write(0x10, bytes((channel + 1, 2 if speed < 0 else 1, int(abs(speed)), 0)))

@@ -1,6 +1,9 @@
 """Strict configuration validation shared by host tests and MicroPython."""
-import json
+import jsoncodec as json
 from AbstractLink import AbstractLink, number
+
+# Reserve the header and ten four-byte channel commands;
+MAX_ID_BYTES = (251 - 6 - 40) // 2
 
 
 def integer(value, low, high):
@@ -10,8 +13,8 @@ def integer(value, low, high):
 
 
 def identifier(value):
-    if not isinstance(value, str) or not 1 <= len(value.encode('utf-8')) <= 32:
-        raise ValueError('ID must be 1..32 UTF-8 bytes')
+    if not isinstance(value, str) or not 1 <= len(value.encode('utf-8')) <= MAX_ID_BYTES:
+        raise ValueError('ID must be 1..%d UTF-8 bytes' % MAX_ID_BYTES)
     return value
 
 

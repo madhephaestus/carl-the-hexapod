@@ -1,4 +1,4 @@
-"""Copy to main.py on the joystick:bit micro:bit V2."""
+"""Joystick:bit micro:bit V2 entry point; deploy this entire directory."""
 import microbit
 import radio
 from time import ticks_ms, ticks_diff
@@ -44,7 +44,8 @@ def main():
                 mapping = controller.robot['drive'].get('joystick', {'linear_mm_s': 20, 'yaw_deg_s': 30, 'deadband': 0.1})
                 x = 0 if abs(x) <= mapping['deadband'] else x
                 y = 0 if abs(y) <= mapping['deadband'] else y
-                controller.driver.drive_velocity(y * mapping['linear_mm_s'], 0, x * mapping['yaw_deg_s'], elapsed / 1000, now)
+                if (x or y) and elapsed > 0:
+                    controller.driver.drive_velocity(y * mapping['linear_mm_s'], 0, x * mapping['yaw_deg_s'], elapsed / 1000, now)
                 controller.driver.tick(now)
         except ValueError as error:
             print('Rejected:', error)

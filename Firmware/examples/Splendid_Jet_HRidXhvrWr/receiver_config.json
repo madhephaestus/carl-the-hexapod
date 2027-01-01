@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "board": "Splendid_Jet_HRidXhvrWr",
+  "robot": "prolific-example",
+  "radio": {
+    "group": 1,
+    "channel": 7
+  },
+  "servo_count": 8,
+  "links": [
+    {
+      "name": "Clever_Aerosled_Jj525G3Flk/elbow",
+      "board": "Splendid_Jet_HRidXhvrWr",
+      "channel": 0,
+      "kind": "revolute",
+      "scale": 1.0,
+      "offset": 90.0,
+      "lower": 0.0,
+      "upper": 180.0
+    },
+    {
+      "name": "Sprightly_Robokitty_uc1Pd80Awp/basePan",
+      "board": "Splendid_Jet_HRidXhvrWr",
+      "channel": 1,
+      "kind": "revolute",
+      "scale": 1.0,
+      "offset": 90.0,
+      "lower": 0.0,
+      "upper": 180.0
+    },
+    {
+      "name": "Sprightly_Robokitty_uc1Pd80Awp/baseTilt",
+      "board": "Splendid_Jet_HRidXhvrWr",
+      "channel": 2,
+      "kind": "revolute",
+      "scale": 1.0,
+      "offset": 90.0,
+      "lower": 0.0,
+      "upper": 180.0
+    },
+    {
+      "name": "Sprightly_Robokitty_uc1Pd80Awp/elbow",
+      "board": "Splendid_Jet_HRidXhvrWr",
+      "channel": 3,
+      "kind": "revolute",
+      "scale": 1.0,
+      "offset": 90.0,
+      "lower": 0.0,
+      "upper": 180.0
+    }
+  ]
+}

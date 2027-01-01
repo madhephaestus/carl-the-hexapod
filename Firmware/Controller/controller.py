@@ -28,6 +28,8 @@ class Controller:
         if self.robot['drive']['type'] == 'unsupported':
             raise ValueError(self.robot['drive']['reason'])
         from WalkingDriveEngine import WalkingDriveEngine
+        if self.robot['drive']['type'] != WalkingDriveEngine.DRIVE_TYPE:
+            raise ValueError('Unsupported drive type: ' + self.robot['drive']['type'])
         initial = {name: [self.joints[key] for key in limb['links']] for name, limb in self.limb_configs.items()}
         self.driver = WalkingDriveEngine(self.robot, self.chains, self.command_limb_joints, initial_joints=initial, now_ms=now_ms)
 

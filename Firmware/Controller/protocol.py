@@ -1,7 +1,6 @@
 """Versioned application radio packets; not MakeCode radio protocol."""
 import struct
-from config import identifier, integer
-from AbstractLink import number
+from config import identifier, integer, number, MAX_ID_BYTES
 
 MAGIC = b'CD\x01'
 COMMAND = 1
@@ -22,7 +21,7 @@ def unpack(data):
         raise ValueError('Unknown radio protocol')
     rlen, blen = data[4], data[5]
     end = 6 + rlen + blen
-    if not 1 <= rlen <= 32 or not 1 <= blen <= 32 or len(data) < end:
+    if not 1 <= rlen <= MAX_ID_BYTES or not 1 <= blen <= MAX_ID_BYTES or len(data) < end:
         raise ValueError('Malformed radio IDs')
     robot = data[6:6+rlen].decode('utf-8')
     board = data[6+rlen:end].decode('utf-8')

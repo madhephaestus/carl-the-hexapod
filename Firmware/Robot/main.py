@@ -1,4 +1,4 @@
-"""Copy to main.py on each WuKong micro:bit V2; receiver_config selects its ID."""
+"""WuKong micro:bit V2 entry point; receiver_config.json selects its ID."""
 import microbit
 import radio
 from config import load
