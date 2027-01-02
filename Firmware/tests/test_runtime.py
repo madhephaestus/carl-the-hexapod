@@ -32,12 +32,13 @@ def robot_config():
         for raw in leg['links']:
             link = dict(raw)
             dh.append(link.pop('dh'))
+            link['fiducial_transform'] = TransformNR().matrix
             link['name'] = leg['name'] + '/' + link['name']
             names.append(link['name'])
             links.append(link)
             if link['board'] not in boards:
                 boards.append(link['board'])
-        limbs.append(dict(name=leg['name'], links=names, dh=dh, solver='default_dh', base_transform=TransformNR().matrix, tip_transform=TransformNR().matrix))
+        limbs.append(dict(name=leg['name'], links=names, dh=dh, initial_joints=[0] * len(names), solver='default_dh', base_transform=TransformNR().matrix, tip_transform=TransformNR().matrix))
     return dict(schema_version=1, id='test-robot', radio=dict(group=1, channel=7), boards=[dict(id=b, type='wukong', servo_count=8) for b in boards], links=links, limbs=limbs, drive=dict(type='unsupported', reason='explicit enable required'), fiducial_to_global=TransformNR().matrix, robot_to_fiducial=TransformNR().matrix)
 
 
@@ -95,6 +96,7 @@ class RuntimeTests(unittest.TestCase):
     def test_fractional_lower_limit_survives_hardware_truncation(self):
         link = self.robot['links'][0]
         link['lower'] = 90.5
+        self.robot['limbs'][0]['initial_joints'][0] = .6
         self.controller = Controller(dict(schema_version=1, robots=[self.robot]), self.radio)
         with self.assertRaises(ValueError):
             self.controller.command_joints({link['name']: .6})

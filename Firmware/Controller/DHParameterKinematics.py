@@ -15,14 +15,18 @@ class DHParameterKinematics:
         self.chain = [DHLink(dh, link.config['kind']) for dh, link in zip(limb['dh'], self.links)]
         self.solver = limb['solver']
 
-    def forwardKinematics(self, joints):
+    def getChainInFrame(self, joints, frame):
         if len(joints) != len(self.chain):
             raise ValueError('Wrong joint vector length')
-        result = TransformNR()
+        result, poses = frame, []
         for dh, value in zip(self.chain, joints):
             number(value)
             result = result.times(dh.DhStep(math.radians(value) if dh.kind == 'revolute' else value))
-        return result.times(self.tip)
+            poses.append(result)
+        return poses
+
+    def forwardKinematics(self, joints):
+        return self.getChainInFrame(joints, TransformNR())[-1].times(self.tip)
 
     def inverseKinematics(self, target, joints):
         if self.solver != 'default_dh':

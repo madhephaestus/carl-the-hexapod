@@ -19,10 +19,29 @@ class Controller:
         self.links = {item['name']: AbstractLink(item) for item in self.robot['links']}
         self.limb_configs = {limb['name']: limb for limb in self.robot['limbs']}
         self.chains = {name: DHParameterKinematics(limb, self.links) for name, limb in self.limb_configs.items()}
-        self.joints = {name: 0 for name in self.links}
+        self.joints = {name: value for limb in self.robot['limbs']
+                       for name, value in zip(limb['links'], limb['initial_joints'])}
         self.telemetry = {}
         self.driver = None
         protocol.configure(self.radio, self.robot['radio'])
+
+    def limb_frame(self, name):
+        limb = self.limb_configs[name]
+        return TransformNR(matrix=self.robot['fiducial_to_global']).times(
+            TransformNR(matrix=self.robot['robot_to_fiducial'])).times(
+            TransformNR(matrix=limb['base_transform']))
+
+    def link_poses(self):
+        poses = {}
+        for name, limb in self.limb_configs.items():
+            joints = [self.joints[key] for key in limb['links']]
+            chain = self.chains[name].getChainInFrame(joints, self.limb_frame(name))
+            poses.update(zip(limb['links'], chain))
+        return poses
+
+    def link_fiducial_poses(self):
+        return {name: pose.times(TransformNR(matrix=self.links[name].config['fiducial_transform']))
+                for name, pose in self.link_poses().items()}
 
     def enable_drive(self, now_ms=0):
         if self.robot['drive']['type'] == 'unsupported':
@@ -57,7 +76,7 @@ class Controller:
 
     def command_limb(self, name, target):
         limb = self.limb_configs[name]
-        frame = TransformNR(matrix=self.robot['fiducial_to_global']).times(TransformNR(matrix=self.robot['robot_to_fiducial'])).times(TransformNR(matrix=limb['base_transform']))
+        frame = self.limb_frame(name)
         local = frame.inverse().times(target)
         values = self.chains[name].inverseKinematics(local, [self.joints[key] for key in limb['links']])
         self.command_limb_joints(name, values)

@@ -6,12 +6,12 @@ from config import load
 from controller import Controller
 from joystickbit import JoystickBit
 
-# Optional replacement for controller_config.json; use a JSON string, not a dict;
+# Optional replacement for controller.json; use a JSON string, not a dict;
 INLINE_CONFIG = None
 
 
 def main():
-    controller = Controller(load('controller_config.json', INLINE_CONFIG), radio)
+    controller = Controller(load('controller.json', INLINE_CONFIG), radio)
     joystick = JoystickBit(microbit)
     last_tick = ticks_ms()
     now = 0

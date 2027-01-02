@@ -66,19 +66,34 @@ def validate_robot(config):
             raise ValueError('Unsupported or duplicate controller board')
         boards.add(name)
     names = validate_links(config['links'], boards)
-    limbs = set()
+    for link in config['links']:
+        if 'fiducial_transform' not in link:
+            raise ValueError('Expected link fiducial_transform')
+        matrix(link['fiducial_transform'])
+    limbs, referenced = set(), set()
+    calibrations = {link['name']: AbstractLink(link) for link in config['links']}
     for limb in config['limbs']:
         if limb['name'] in limbs or len(limb['links']) != len(limb['dh']) or not limb['links']:
             raise ValueError('Invalid limb chain')
         limbs.add(limb['name'])
         if len(set(limb['links'])) != len(limb['links']) or any(name not in names for name in limb['links']):
             raise ValueError('Invalid limb link reference')
+        if referenced.intersection(limb['links']):
+            raise ValueError('Link referenced by multiple limbs')
+        referenced.update(limb['links'])
+        if ('initial_joints' not in limb or not isinstance(limb['initial_joints'], list)
+                or len(limb['initial_joints']) != len(limb['links'])):
+            raise ValueError('Expected initial_joints matching limb links')
+        for name, value in zip(limb['links'], limb['initial_joints']):
+            calibrations[name].toLinkUnits(value)
         for dh in limb['dh']:
             for field in ('theta', 'd', 'r', 'alpha'):
                 number(dh[field])
         for field in ('base_transform', 'tip_transform'):
             if field in limb:
                 matrix(limb[field])
+    if referenced != names:
+        raise ValueError('Every link must belong to exactly one limb')
     for field in ('robot_to_fiducial', 'fiducial_to_global', 'imu_from_centroid'):
         if field in config:
             matrix(config[field])

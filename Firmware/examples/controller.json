@@ -29,7 +29,33 @@
           "scale": 1.0,
           "offset": 90.0,
           "lower": 0.0,
-          "upper": 180.0
+          "upper": 180.0,
+          "fiducial_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ]
         },
         {
           "name": "Merry_Yeti_me7qoZQcOC/baseTilt",
@@ -39,7 +65,33 @@
           "scale": 1.0,
           "offset": 90.0,
           "lower": 0.0,
-          "upper": 180.0
+          "upper": 180.0,
+          "fiducial_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ]
         },
         {
           "name": "Merry_Yeti_me7qoZQcOC/elbow",
@@ -49,7 +101,33 @@
           "scale": 1.0,
           "offset": 90.0,
           "lower": 0.0,
-          "upper": 180.0
+          "upper": 180.0,
+          "fiducial_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ]
         },
         {
           "name": "Effervescent_Aerotrain_So2zhCf6n7/basePan",
@@ -59,7 +137,33 @@
           "scale": 1.0,
           "offset": 90.0,
           "lower": 0.0,
-          "upper": 180.0
+          "upper": 180.0,
+          "fiducial_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ]
         },
         {
           "name": "Effervescent_Aerotrain_So2zhCf6n7/baseTilt",
@@ -69,7 +173,33 @@
           "scale": 1.0,
           "offset": 90.0,
           "lower": 0.0,
-          "upper": 180.0
+          "upper": 180.0,
+          "fiducial_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ]
         },
         {
           "name": "Effervescent_Aerotrain_So2zhCf6n7/elbow",
@@ -79,7 +209,33 @@
           "scale": 1.0,
           "offset": 90.0,
           "lower": 0.0,
-          "upper": 180.0
+          "upper": 180.0,
+          "fiducial_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ]
         },
         {
           "name": "Clever_Aerosled_Jj525G3Flk/basePan",
@@ -89,7 +245,33 @@
           "scale": 1.0,
           "offset": 90.0,
           "lower": 0.0,
-          "upper": 180.0
+          "upper": 180.0,
+          "fiducial_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ]
         },
         {
           "name": "Clever_Aerosled_Jj525G3Flk/baseTilt",
@@ -99,7 +281,33 @@
           "scale": 1.0,
           "offset": 90.0,
           "lower": 0.0,
-          "upper": 180.0
+          "upper": 180.0,
+          "fiducial_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ]
         },
         {
           "name": "Clever_Aerosled_Jj525G3Flk/elbow",
@@ -109,7 +317,33 @@
           "scale": 1.0,
           "offset": 90.0,
           "lower": 0.0,
-          "upper": 180.0
+          "upper": 180.0,
+          "fiducial_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ]
         },
         {
           "name": "Sprightly_Robokitty_uc1Pd80Awp/basePan",
@@ -119,7 +353,33 @@
           "scale": 1.0,
           "offset": 90.0,
           "lower": 0.0,
-          "upper": 180.0
+          "upper": 180.0,
+          "fiducial_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ]
         },
         {
           "name": "Sprightly_Robokitty_uc1Pd80Awp/baseTilt",
@@ -129,7 +389,33 @@
           "scale": 1.0,
           "offset": 90.0,
           "lower": 0.0,
-          "upper": 180.0
+          "upper": 180.0,
+          "fiducial_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ]
         },
         {
           "name": "Sprightly_Robokitty_uc1Pd80Awp/elbow",
@@ -139,7 +425,33 @@
           "scale": 1.0,
           "offset": 90.0,
           "lower": 0.0,
-          "upper": 180.0
+          "upper": 180.0,
+          "fiducial_transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ]
         }
       ],
       "limbs": [
@@ -223,7 +535,12 @@
               1
             ]
           ],
-          "role": "leg"
+          "role": "leg",
+          "initial_joints": [
+            0,
+            0,
+            0
+          ]
         },
         {
           "name": "Effervescent_Aerotrain_So2zhCf6n7",
@@ -305,7 +622,12 @@
               1
             ]
           ],
-          "role": "leg"
+          "role": "leg",
+          "initial_joints": [
+            0,
+            0,
+            0
+          ]
         },
         {
           "name": "Clever_Aerosled_Jj525G3Flk",
@@ -387,7 +709,12 @@
               1
             ]
           ],
-          "role": "leg"
+          "role": "leg",
+          "initial_joints": [
+            0,
+            0,
+            0
+          ]
         },
         {
           "name": "Sprightly_Robokitty_uc1Pd80Awp",
@@ -469,7 +796,12 @@
               1
             ]
           ],
-          "role": "leg"
+          "role": "leg",
+          "initial_joints": [
+            0,
+            0,
+            0
+          ]
         }
       ],
       "drive": {

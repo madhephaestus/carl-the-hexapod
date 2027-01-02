@@ -82,7 +82,7 @@ validate = config.validate_controller if Path.cwd().name == 'Controller' else co
 for filename in sys.argv[1:]:
     validate(load(filename))
 '''
-        self.run_project('Controller', script, str(FIRMWARE / 'examples' / 'controller_config.json'))
+        self.run_project('Controller', script, str(FIRMWARE / 'examples' / 'controller.json'))
         receivers = sorted((FIRMWARE / 'examples').glob('*/receiver_config.json'))
         self.assertEqual(len(receivers), 2)
         self.run_project('Robot', script, *(str(path) for path in receivers))
@@ -126,7 +126,7 @@ if project.name == 'Robot':
     assert local == {'main', 'receiver', 'wukong', 'protocol', 'config', 'jsoncodec'}
     assert not {'AbstractLink', 'DHLink', 'DHParameterKinematics'}.intersection(sys.modules)
 """
-        self.run_project('Controller', script, str(FIRMWARE / 'examples' / 'controller_config.json'))
+        self.run_project('Controller', script, str(FIRMWARE / 'examples' / 'controller.json'))
         self.run_project('Robot', script, *(str(path) for path in
                          sorted((FIRMWARE / 'examples').glob('*/receiver_config.json'))))
 
